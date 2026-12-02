@@ -35,6 +35,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -114,12 +115,19 @@ private fun BlockedRow(identity: WallpaperIdentity, metadata: WallpaperMetadata?
 				.weight(1f)
 				.padding(start = 16.dp)
 		) {
+			Text(
+				text = stringResource(identity.source.nameRes),
+				style = MaterialTheme.typography.labelMedium
+			)
+
 			val pageUrl = metadata?.sourceUrl ?: identity.pageUrl
 			Text(
 				text = identity.id,
 				style = MaterialTheme.typography.bodyLarge,
 				color = MaterialTheme.colorScheme.primary,
 				textDecoration = TextDecoration.Underline,
+				maxLines = 1,
+				overflow = TextOverflow.MiddleEllipsis,
 				modifier = Modifier.clickable { uriHandler.openUri(pageUrl) }
 			)
 

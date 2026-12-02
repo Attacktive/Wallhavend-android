@@ -15,11 +15,7 @@ import xyz.attacktive.wallhavend.domain.repository.SettingsRepository
 @HiltViewModel
 class BlocklistViewModel @Inject constructor(private val settingsRepository: SettingsRepository): ViewModel() {
 	val blockedWallpapers = settingsRepository.settings
-		.map { settings ->
-			settings.blockedIds
-				.map { WallpaperIdentity.parse(it) }
-				.sortedBy { it.id }
-		}
+		.map { it.blockedIds.toBlocklistEntries() }
 		.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
 	val wallpaperMetadata = settingsRepository.settings
@@ -32,3 +28,6 @@ class BlocklistViewModel @Inject constructor(private val settingsRepository: Set
 		}
 	}
 }
+
+internal fun Set<String>.toBlocklistEntries() = mapTo(mutableSetOf(), WallpaperIdentity::parse)
+	.sortedWith(compareBy(WallpaperIdentity::source, WallpaperIdentity::id))
