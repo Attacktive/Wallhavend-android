@@ -4,15 +4,22 @@ import java.io.File
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption.ATOMIC_MOVE
 import java.nio.file.StandardCopyOption.REPLACE_EXISTING
+import javax.xml.parsers.SAXParserFactory
 import android.content.ContentResolver
 import android.content.ContentValues
 import android.provider.MediaStore
 import androidx.exifinterface.media.ExifInterface
 import com.adobe.internal.xmp.XMPConst
+import com.adobe.internal.xmp.XMPError
+import com.adobe.internal.xmp.XMPException
+import com.adobe.internal.xmp.XMPMeta
 import com.adobe.internal.xmp.XMPMetaFactory
 import com.adobe.internal.xmp.XMPPathFactory
 import com.adobe.internal.xmp.options.ParseOptions
 import com.adobe.internal.xmp.options.SerializeOptions
+import org.xml.sax.InputSource
+import org.xml.sax.SAXException
+import org.xml.sax.ext.DefaultHandler2
 import xyz.attacktive.wallhavend.domain.model.WallpaperMetadata
 
 internal class MediaStoreExporter(private val contentResolver: ContentResolver) {
@@ -86,29 +93,53 @@ internal fun embedExifDescription(file: File, description: String) {
 	if (description.all { it.code < 128 } && existingDescription == null) {
 		exifInterface.setAttribute(ExifInterface.TAG_IMAGE_DESCRIPTION, description)
 	} else {
-		val xmp = exifInterface.getAttributeBytes(ExifInterface.TAG_XMP)
-			?.let { XMPMetaFactory.parseFromBuffer(it, ParseOptions().setOmitNormalization(true).setDisallowDoctype(true)) }
-			?: XMPMetaFactory.create()
-
-		val rightsPath = XMPPathFactory.composeLangSelector("rights", "x-default")
-		val existingRights = xmp.getPropertyString(XMPConst.NS_DC, rightsPath)
-		if (existingRights != null) {
-			if (existingRights != description && existingRights.lineSequence().none { it == description }) {
-				xmp.setProperty(XMPConst.NS_DC, rightsPath, "$existingRights\n$description")
-			}
-		} else if (xmp.doesPropertyExist(XMPConst.NS_DC, "rights")) {
-			xmp.insertArrayItem(XMPConst.NS_DC, "rights", 1, description)
-			val itemPath = XMPPathFactory.composeArrayItemPath("rights", 1)
-			xmp.setQualifier(XMPConst.NS_DC, itemPath, XMPConst.NS_XML, "lang", "x-default")
-		} else {
-			xmp.setLocalizedText(XMPConst.NS_DC, "rights", null, "x-default", description)
-		}
+		val xmp = exifInterface.getAttributeBytes(ExifInterface.TAG_XMP)?.let(::parseXmp) ?: XMPMetaFactory.create()
+		xmp.appendRights(description)
 
 		val packet = XMPMetaFactory.serializeToBuffer(xmp, SerializeOptions().setOmitPacketWrapper(true))
 		exifInterface.setXmpPacket(packet)
 	}
 
 	exifInterface.saveAttributes()
+}
+
+private fun parseXmp(packet: ByteArray): XMPMeta {
+	// Android's DOM parser does not enforce xmpcore's disallow-doctype feature.
+	val reader = SAXParserFactory.newInstance().newSAXParser().xmlReader
+	reader.setProperty("http://xml.org/sax/properties/lexical-handler", RejectDoctype)
+	try {
+		reader.parse(InputSource(packet.inputStream()))
+	} catch (exception: SAXException) {
+		throw XMPException("Invalid XMP packet", XMPError.BADXML, exception)
+	}
+
+	return XMPMetaFactory.parseFromBuffer(packet, ParseOptions().setOmitNormalization(true).setDisallowDoctype(true))
+}
+
+private object RejectDoctype: DefaultHandler2() {
+	override fun startDTD(name: String?, publicId: String?, systemId: String?): Nothing = throw SAXException("DOCTYPE is not allowed in XMP")
+}
+
+private fun XMPMeta.appendRights(description: String) {
+	val rights = getProperty(XMPConst.NS_DC, "rights")
+	if (rights != null && rights.options.isSimple) {
+		deleteProperty(XMPConst.NS_DC, "rights")
+		setLocalizedText(XMPConst.NS_DC, "rights", null, "x-default", rights.value)
+	}
+
+	val rightsPath = XMPPathFactory.composeLangSelector("rights", "x-default")
+	val existingRights = getPropertyString(XMPConst.NS_DC, rightsPath)
+	if (existingRights != null) {
+		if (existingRights != description && existingRights.lineSequence().none { it == description }) {
+			setProperty(XMPConst.NS_DC, rightsPath, "$existingRights\n$description")
+		}
+	} else if (rights != null) {
+		insertArrayItem(XMPConst.NS_DC, "rights", 1, description)
+		val itemPath = XMPPathFactory.composeArrayItemPath("rights", 1)
+		setQualifier(XMPConst.NS_DC, itemPath, XMPConst.NS_XML, "lang", "x-default")
+	} else {
+		setLocalizedText(XMPConst.NS_DC, "rights", null, "x-default", description)
+	}
 }
 
 private fun ExifInterface.setXmpPacket(packet: ByteArray) {
