@@ -123,8 +123,9 @@ private object RejectDoctype: DefaultHandler2() {
 private fun XMPMeta.appendRights(description: String) {
 	val rights = getProperty(XMPConst.NS_DC, "rights")
 	if (rights != null && rights.options.isSimple) {
+		val language = getQualifier(XMPConst.NS_DC, "rights", XMPConst.NS_XML, "lang")?.value ?: "x-default"
 		deleteProperty(XMPConst.NS_DC, "rights")
-		setLocalizedText(XMPConst.NS_DC, "rights", null, "x-default", rights.value)
+		setLocalizedText(XMPConst.NS_DC, "rights", null, language, rights.value)
 	}
 
 	val rightsPath = XMPPathFactory.composeLangSelector("rights", "x-default")

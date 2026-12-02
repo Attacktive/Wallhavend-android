@@ -385,24 +385,35 @@ class MediaStoreExporterTest {
 
 	@Test
 	fun `unicode credit preserves scalar rights and unrelated XMP`() {
-		val file = temporaryFolder.newFile("scalar-rights.png").also { it.writeBytes(pngBytes) }
-		val xml = """
-			<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
-			  <rdf:Description rdf:about="" xmlns:dc="http://purl.org/dc/elements/1.1/" dc:rights="Original credit" dc:title="Original title"/>
-			</rdf:RDF>
-		""".trimIndent()
+		for (language in listOf(null, "fr")) {
+			val file = temporaryFolder.newFile("scalar-rights-$language.png").also { it.writeBytes(pngBytes) }
+			val rights = if (language == null) {
+				"""<rdf:Description dc:rights="Cr&#233;dit original" dc:title="Original title"/>"""
+			} else {
+				"""<rdf:Description dc:title="Original title"><dc:rights xml:lang="$language">Cr&#233;dit original</dc:rights></rdf:Description>"""
+			}
 
-		ExifInterface(file).apply {
-			setAttribute(ExifInterface.TAG_XMP, xml)
-			saveAttributes()
+			val xml = """
+				<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:dc="http://purl.org/dc/elements/1.1/">
+				  $rights
+				</rdf:RDF>
+			""".trimIndent()
+
+			ExifInterface(file).apply {
+				setAttribute(ExifInterface.TAG_XMP, xml)
+				saveAttributes()
+			}
+
+			embedExifDescription(file, "Crédit 李")
+
+			val packet = ExifInterface(file).getAttributeBytes(ExifInterface.TAG_XMP)!!
+			val parsed = XMPMetaFactory.parseFromBuffer(packet, ParseOptions().setOmitNormalization(true))
+			assertEquals("Crédit original\nCrédit 李", parsed.getPropertyString(XMPConst.NS_DC, XMPPathFactory.composeLangSelector("rights", "x-default")))
+			assertEquals("Original title", parsed.getPropertyString(XMPConst.NS_DC, "title"))
+			if (language != null) {
+				assertEquals("Crédit original", parsed.getPropertyString(XMPConst.NS_DC, XMPPathFactory.composeLangSelector("rights", language)))
+			}
 		}
-
-		embedExifDescription(file, "Crédit 李")
-
-		val packet = ExifInterface(file).getAttributeBytes(ExifInterface.TAG_XMP)!!
-		val parsed = XMPMetaFactory.parseFromBuffer(packet, ParseOptions().setOmitNormalization(true))
-		assertEquals("Original credit\nCrédit 李", parsed.getPropertyString(XMPConst.NS_DC, XMPPathFactory.composeLangSelector("rights", "x-default")))
-		assertEquals("Original title", parsed.getPropertyString(XMPConst.NS_DC, "title"))
 	}
 
 	@Test
