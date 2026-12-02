@@ -215,10 +215,7 @@ class HomeViewModel @Inject constructor(
 
 					destinationDirectory.mkdirs()
 					val destinationFile = File(destinationDirectory, file.name)
-					file.copyTo(destinationFile, overwrite = true)
-					metadata?.galleryDescription?.let { description ->
-						embedExifDescription(destinationFile, description)
-					}
+					saveGalleryFile(file, destinationFile, metadata?.galleryDescription)
 
 					MediaScannerConnection.scanFile(context, arrayOf(destinationFile.absolutePath), arrayOf(mimeType), null)
 				}

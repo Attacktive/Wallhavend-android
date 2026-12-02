@@ -120,6 +120,7 @@ dependencies {
 	implementation(libs.androidx.core.ktx)
 	implementation(libs.androidx.activity.compose)
 	implementation(libs.androidx.exifinterface)
+	implementation(libs.xmpcore)
 
 	testImplementation(libs.junit)
 	testImplementation(libs.kotlinx.coroutines.test)

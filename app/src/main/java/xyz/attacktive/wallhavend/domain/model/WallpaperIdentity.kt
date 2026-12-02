@@ -23,7 +23,7 @@ data class WallpaperIdentity(val source: WallpaperSource, val id: String) {
 		WallpaperSource.PEXAFY -> null
 	}
 
-	fun thumbnailUrl(metadata: Map<String, WallpaperMetadata>) = thumbnailUrl ?: metadata[qualified]?.thumbnailUrl
+	fun thumbnailUrl(metadata: Map<String, WallpaperMetadata>) = metadata[qualified]?.thumbnailUrl?.takeIf { it.isNotBlank() } ?: thumbnailUrl
 
 	@JvmName("thumbnailUrlFromStrings")
 	fun thumbnailUrl(storedThumbnails: Map<String, String>) = thumbnailUrl ?: storedThumbnails[qualified]

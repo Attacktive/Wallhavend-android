@@ -36,7 +36,7 @@ data class WallpaperMetadata(
 
 	val displayCredit: String? get() {
 		val credit = authorCredit
-		val license = licenseType?.takeIf { it.isNotBlank() && !it.equals("free", ignoreCase = true) }
+		val license = licenseType.trimmedOrNull()?.takeUnless { it.equals("free", ignoreCase = true) }
 
 		return when {
 			credit != null && license != null -> "$credit · $license"
@@ -47,8 +47,8 @@ data class WallpaperMetadata(
 
 	val galleryDescription: String? get() {
 		val parts = mutableListOf<String>()
-		val cleanSourceUrl = sourceUrl?.takeIf { it.isNotBlank() }
-		val cleanLegalAttribution = legalAttribution?.takeIf { it.isNotBlank() }
+		val cleanSourceUrl = sourceUrl.trimmedOrNull()
+		val cleanLegalAttribution = legalAttribution.trimmedOrNull()
 		if (cleanLegalAttribution != null) {
 			parts += cleanLegalAttribution
 			if (cleanSourceUrl != null && cleanSourceUrl !in cleanLegalAttribution) {
@@ -62,8 +62,9 @@ data class WallpaperMetadata(
 
 		cleanSourceUrl?.let { parts += it }
 
-		val cleanLicenseType = licenseType?.takeIf { it.isNotBlank() }
-		val cleanLicenseUrl = licenseUrl?.takeIf { it.isNotBlank() }
+		val cleanLicenseType = licenseType.trimmedOrNull()
+		val cleanLicenseUrl = licenseUrl.trimmedOrNull()
+
 		when {
 			cleanLicenseType != null && cleanLicenseUrl != null -> parts += "License: $cleanLicenseType ($cleanLicenseUrl)"
 			cleanLicenseType != null -> parts += "License: $cleanLicenseType"
@@ -73,3 +74,5 @@ data class WallpaperMetadata(
 		return parts.joinToString(" - ").takeIf { it.isNotBlank() }
 	}
 }
+
+private fun String?.trimmedOrNull() = this?.trim()?.takeIf { it.isNotEmpty() }

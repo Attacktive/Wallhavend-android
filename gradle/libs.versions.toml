@@ -21,6 +21,7 @@ junit = "4.13.2"
 coroutinesTest = "1.11.0"
 mockk = "1.14.12"
 exifinterface = "1.4.2"
+xmpcore = "6.1.11"
 
 [libraries]
 compose-bom = { group = "androidx.compose", name = "compose-bom", version.ref = "composeBom" }
@@ -51,6 +52,7 @@ junit = { group = "junit", name = "junit", version.ref = "junit" }
 kotlinx-coroutines-test = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-test", version.ref = "coroutinesTest" }
 mockk = { group = "io.mockk", name = "mockk", version.ref = "mockk" }
 androidx-exifinterface = { group = "androidx.exifinterface", name = "exifinterface", version.ref = "exifinterface" }
+xmpcore = { group = "com.adobe.xmp", name = "xmpcore", version.ref = "xmpcore" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }

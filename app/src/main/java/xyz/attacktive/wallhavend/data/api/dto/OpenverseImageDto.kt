@@ -1,9 +1,12 @@
 package xyz.attacktive.wallhavend.data.api.dto
 
+import java.net.URI
+import java.net.URISyntaxException
 import java.util.Locale
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import android.annotation.SuppressLint
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import xyz.attacktive.wallhavend.domain.model.Wallpaper
 import xyz.attacktive.wallhavend.domain.model.WallpaperIdentity
 import xyz.attacktive.wallhavend.domain.model.WallpaperMetadata
@@ -37,13 +40,13 @@ fun OpenverseImageDto.toDomain() = Wallpaper(
 	identity = WallpaperIdentity(WallpaperSource.OPENVERSE, id),
 	directUrl = checkNotNull(url),
 	metadata = WallpaperMetadata(
-		sourceUrl = foreignLandingUrl.normalizedOrNull() ?: WallpaperIdentity(WallpaperSource.OPENVERSE, id).pageUrl,
-		thumbnailUrl = thumbnail.normalizedOrNull(),
+		sourceUrl = foreignLandingUrl.normalizedHttpUrlOrNull() ?: WallpaperIdentity(WallpaperSource.OPENVERSE, id).pageUrl,
+		thumbnailUrl = thumbnail.normalizedHttpUrlOrNull(),
 		upstreamSource = source.toOpenverseSourceDisplayName(),
 		licenseType = formatOpenverseLicense(license, licenseVersion),
-		licenseUrl = licenseUrl.normalizedOrNull(),
+		licenseUrl = licenseUrl.normalizedHttpUrlOrNull(),
 		photographerName = creator.normalizedSingleLineOrNull(),
-		photographerUrl = creatorUrl.normalizedOrNull(),
+		photographerUrl = creatorUrl.normalizedHttpUrlOrNull(),
 		legalAttribution = attribution.normalizedSingleLineOrNull()
 	)
 )
@@ -52,6 +55,21 @@ private val WHITESPACE_REGEX = Regex("\\s+")
 private val CC_LICENSES = setOf("by", "by-sa", "by-nd", "by-nc", "by-nc-sa", "by-nc-nd")
 
 private fun String?.normalizedOrNull() = this?.trim()?.takeIf { it.isNotEmpty() }
+
+private fun String?.normalizedHttpUrlOrNull(): String? {
+	val normalized = normalizedOrNull() ?: return null
+	val uri = try {
+		URI(normalized)
+	} catch (_: URISyntaxException) {
+		return null
+	}
+
+	if (!uri.isAbsolute || uri.rawAuthority == null) {
+		return null
+	}
+
+	return normalized.toHttpUrlOrNull()?.toString()
+}
 
 private fun String?.normalizedSingleLineOrNull() =
 	this?.replace(WHITESPACE_REGEX, " ")
@@ -73,6 +91,7 @@ private fun String?.toOpenverseSourceDisplayName(): String? {
 
 private fun formatOpenverseLicense(license: String?, version: String?): String? {
 	val rawCode = license.normalizedOrNull() ?: return null
+
 	val code = rawCode.lowercase(Locale.ROOT)
 	val base = when {
 		code in CC_LICENSES -> "CC ${code.uppercase(Locale.ROOT)}"

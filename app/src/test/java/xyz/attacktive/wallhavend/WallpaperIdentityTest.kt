@@ -106,6 +106,17 @@ class WallpaperIdentityTest {
 	}
 
 	@Test
+	fun `an Openverse thumbnail uses the catalog URL unless it is missing or blank`() {
+		val identity = WallpaperIdentity(WallpaperSource.OPENVERSE, "abc-123")
+		val supplied = WallpaperMetadata(thumbnailUrl = "https://images.example.org/photo.jpg")
+		val blank = WallpaperMetadata(thumbnailUrl = "  ")
+
+		assertEquals("https://images.example.org/photo.jpg", identity.thumbnailUrl(mapOf(identity.qualified to supplied)))
+		assertEquals("https://api.openverse.org/v1/images/abc-123/thumb/", identity.thumbnailUrl(mapOf(identity.qualified to blank)))
+		assertEquals("https://api.openverse.org/v1/images/abc-123/thumb/", identity.thumbnailUrl(emptyMap<String, WallpaperMetadata>()))
+	}
+
+	@Test
 	fun `a Pexafy identity qualifies and round-trips through parse`() {
 		val identity = WallpaperIdentity(WallpaperSource.PEXAFY, "019e1a0d-1a4f-7d62-856f-e6775b49785d")
 
@@ -158,7 +169,7 @@ class WallpaperIdentityTest {
 	fun `displayCredit appends named licenses while keeping Pexafy free license hidden`() {
 		val openverseMetadata = WallpaperMetadata(
 			upstreamSource = "Wikimedia",
-			licenseType = "CC BY-SA 2.5",
+			licenseType = " CC BY-SA 2.5 ",
 			photographerName = "Daiju Azuma"
 		)
 
@@ -170,7 +181,7 @@ class WallpaperIdentityTest {
 		val licenseOnlyMetadata = WallpaperMetadata(licenseType = "CC0 1.0")
 		val pexafyMetadata = WallpaperMetadata(
 			upstreamSource = "Pexels",
-			licenseType = "free",
+			licenseType = " fReE ",
 			photographerName = "Jane Doe"
 		)
 
@@ -192,10 +203,10 @@ class WallpaperIdentityTest {
 		)
 
 		val fallbackMetadata = WallpaperMetadata(
-			sourceUrl = "https://www.flickr.com/photos/example/123",
+			sourceUrl = "  https://www.flickr.com/photos/example/123  ",
 			upstreamSource = "Flickr",
-			licenseType = "CC BY 2.0",
-			licenseUrl = "https://creativecommons.org/licenses/by/2.0/",
+			licenseType = " CC BY 2.0 ",
+			licenseUrl = " https://creativecommons.org/licenses/by/2.0/ ",
 			photographerName = "Seluryar"
 		)
 
@@ -208,6 +219,16 @@ class WallpaperIdentityTest {
 			"Photo by Seluryar on Flickr - https://www.flickr.com/photos/example/123 - License: CC BY 2.0 (https://creativecommons.org/licenses/by/2.0/)",
 			fallbackMetadata.galleryDescription
 		)
+	}
+
+	@Test
+	fun `galleryDescription does not append a source already present in padded legal attribution`() {
+		val metadata = WallpaperMetadata(
+			sourceUrl = " https://example.org/photo ",
+			legalAttribution = " Photo by Jane: https://example.org/photo "
+		)
+
+		assertEquals("Photo by Jane: https://example.org/photo", metadata.galleryDescription)
 	}
 
 	@Test

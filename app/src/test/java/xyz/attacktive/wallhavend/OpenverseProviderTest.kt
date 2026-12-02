@@ -20,6 +20,7 @@ import retrofit2.Retrofit
 import xyz.attacktive.wallhavend.data.api.OpenverseApiService
 import xyz.attacktive.wallhavend.data.api.dto.OpenverseImageDto
 import xyz.attacktive.wallhavend.data.api.dto.OpenverseSearchResponseDto
+import xyz.attacktive.wallhavend.data.api.dto.toDomain
 import xyz.attacktive.wallhavend.domain.model.AppSettings
 import xyz.attacktive.wallhavend.domain.model.NoResultsException
 import xyz.attacktive.wallhavend.domain.model.ScreenInfo
@@ -354,17 +355,19 @@ class OpenverseProviderTest {
 		for ((input, expected) in cases) {
 			val (sourceSlug, licenseCode, licenseVersion) = input
 			val (expectedSource, expectedLicense) = expected
-			val image = makeImage(id = "img-$sourceSlug").copy(
-				thumbnail = "https://api.openverse.org/v1/images/img-$sourceSlug/thumb/",
-				source = sourceSlug,
-				foreignLandingUrl = "https://example.org/$sourceSlug/img-$sourceSlug",
-				creator = "Romary\r\n  Smith",
-				creatorUrl = "https://example.org/users/romary",
-				license = licenseCode,
-				licenseVersion = licenseVersion,
-				licenseUrl = "https://creativecommons.org/licenses/$licenseCode/",
-				attribution = "\"Sample\r\nWork\"\nby Romary Smith"
-			)
+
+			val image = makeImage(id = "img-$sourceSlug")
+				.copy(
+					thumbnail = "https://api.openverse.org/v1/images/img-$sourceSlug/thumb/",
+					source = sourceSlug,
+					foreignLandingUrl = "https://example.org/$sourceSlug/img-$sourceSlug",
+					creator = "Romary\r\n  Smith",
+					creatorUrl = "https://example.org/users/romary",
+					license = licenseCode,
+					licenseVersion = licenseVersion,
+					licenseUrl = "https://creativecommons.org/licenses/$licenseCode/",
+					attribution = "\"Sample\r\nWork\"\nby Romary Smith"
+				)
 
 			everySearch() returns makePage(image)
 
@@ -390,8 +393,10 @@ class OpenverseProviderTest {
 	@Test
 	fun `missing or blank foreign_landing_url falls back to Openverse entry page`() = runTest {
 		everySearch() returns makePage(
-			makeImage(id = "null-landing").copy(foreignLandingUrl = null),
-			makeImage(id = "blank-landing").copy(foreignLandingUrl = "   ")
+			makeImage(id = "null-landing")
+				.copy(foreignLandingUrl = null),
+			makeImage(id = "blank-landing")
+				.copy(foreignLandingUrl = "   ")
 		)
 
 		val first = provider.next(AppSettings(), portraitScreen, emptySet()).getOrThrow()
@@ -399,6 +404,55 @@ class OpenverseProviderTest {
 
 		assertEquals("https://openverse.org/image/${first.identity.id}", first.metadata?.sourceUrl)
 		assertEquals("https://openverse.org/image/${second.identity.id}", second.metadata?.sourceUrl)
+	}
+
+	@Test
+	fun `invalid metadata links are discarded and the entry page is used as fallback`() {
+		val invalidUrls = listOf(
+			"javascript:void(0)",
+			"file:///pictures/photo.jpg",
+			"ftp://example.org/image",
+			"https:///missing-host",
+			"https://",
+			"/relative/path",
+			"example.org/path",
+			"   "
+		)
+
+		for (invalidUrl in invalidUrls) {
+			val metadata = makeImage("entry")
+				.copy(
+					foreignLandingUrl = invalidUrl,
+					thumbnail = invalidUrl,
+					creatorUrl = invalidUrl,
+					licenseUrl = invalidUrl
+				)
+				.toDomain()
+				.metadata
+
+			assertEquals("https://openverse.org/image/entry", metadata?.sourceUrl)
+			assertEquals(null, metadata?.thumbnailUrl)
+			assertEquals(null, metadata?.photographerUrl)
+			assertEquals(null, metadata?.licenseUrl)
+		}
+	}
+
+	@Test
+	fun `metadata links accept and normalize absolute HTTP and HTTPS URLs`() {
+		val metadata = makeImage("entry")
+			.copy(
+				foreignLandingUrl = "  HTTPS://Example.org/landing  ",
+				thumbnail = "\thttp://example.org/thumb\n",
+				creatorUrl = " https://example.org/creator ",
+				licenseUrl = " http://example.org/license "
+			)
+			.toDomain()
+			.metadata
+
+		assertEquals("https://example.org/landing", metadata?.sourceUrl)
+		assertEquals("http://example.org/thumb", metadata?.thumbnailUrl)
+		assertEquals("https://example.org/creator", metadata?.photographerUrl)
+		assertEquals("http://example.org/license", metadata?.licenseUrl)
 	}
 
 	@Test
@@ -413,6 +467,7 @@ class OpenverseProviderTest {
 
 		try {
 			server.start()
+
 			val json = Json { ignoreUnknownKeys = true }
 
 			val api = Retrofit.Builder()
