@@ -2,14 +2,21 @@ package xyz.attacktive.wallhavend
 
 import java.io.IOException
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.Json
+import com.jakewharton.retrofit2.converter.kotlinx.serialization.asConverterFactory
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.mockk
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import retrofit2.Retrofit
 import xyz.attacktive.wallhavend.data.api.OpenverseApiService
 import xyz.attacktive.wallhavend.data.api.dto.OpenverseImageDto
 import xyz.attacktive.wallhavend.data.api.dto.OpenverseSearchResponseDto
@@ -30,11 +37,34 @@ class OpenverseProviderTest {
 	private val squareScreen = ScreenInfo("1x1", 1440, 1440)
 
 	/** Comfortably larger than any screen here, so a result only ever gets dropped when a test means it to. */
-	private fun makeImage(id: String, url: String? = "https://cdn/$id.jpg", width: Int? = 4000, height: Int? = 4000) = OpenverseImageDto(
+	private fun makeImage(
+		id: String,
+		url: String? = "https://cdn/$id.jpg",
+		width: Int? = 4000,
+		height: Int? = 4000,
+		thumbnail: String? = null,
+		source: String? = null,
+		foreignLandingUrl: String? = null,
+		creator: String? = null,
+		creatorUrl: String? = null,
+		license: String? = null,
+		licenseVersion: String? = null,
+		licenseUrl: String? = null,
+		attribution: String? = null
+	) = OpenverseImageDto(
 		id = id,
 		url = url,
 		width = width,
-		height = height
+		height = height,
+		thumbnail = thumbnail,
+		source = source,
+		foreignLandingUrl = foreignLandingUrl,
+		creator = creator,
+		creatorUrl = creatorUrl,
+		license = license,
+		licenseVersion = licenseVersion,
+		licenseUrl = licenseUrl,
+		attribution = attribution
 	)
 
 	private fun makePage(vararg images: OpenverseImageDto, pageCount: Int = 1, page: Int = 1) = OpenverseSearchResponseDto(pageCount = pageCount, page = page, results = images.toList())
@@ -332,6 +362,149 @@ class OpenverseProviderTest {
 		assertTrue(shallowPages.all { it in 1..2 })
 		assertFalse("each source's own depth is what bounds it", deepPages.all { it in 1..2 })
 	}
+
+	@Test
+	fun `next captures Openverse creator, source, license, origin link, thumbnail, and normalized attribution`() = runTest {
+		val cases = listOf(
+			Triple("flickr", "by", "2.0") to Pair("Flickr", "CC BY 2.0"),
+			Triple("wikimedia", "by-sa", "2.5") to Pair("Wikimedia", "CC BY-SA 2.5"),
+			Triple("nasa", "pdm", "1.0") to Pair("NASA", "PDM 1.0"),
+			Triple("rawpixel", "cc0", "1.0") to Pair("Rawpixel", "CC0 1.0"),
+			Triple("stocksnap", "by-nd", "2.0") to Pair("StockSnap", "CC BY-ND 2.0"),
+			Triple("europeana", "by", null) to Pair("Europeana", "CC BY")
+		)
+
+		for ((input, expected) in cases) {
+			val (sourceSlug, licenseCode, licenseVersion) = input
+			val (expectedSource, expectedLicense) = expected
+			val image = makeImage(
+				id = "img-$sourceSlug",
+				thumbnail = "https://api.openverse.org/v1/images/img-$sourceSlug/thumb/",
+				source = sourceSlug,
+				foreignLandingUrl = "https://example.org/$sourceSlug/img-$sourceSlug",
+				creator = "Romary\r\n  Smith",
+				creatorUrl = "https://example.org/users/romary",
+				license = licenseCode,
+				licenseVersion = licenseVersion,
+				licenseUrl = "https://creativecommons.org/licenses/$licenseCode/",
+				attribution = "\"Sample\r\nWork\"\nby Romary Smith"
+			)
+
+			everySearch() returns makePage(image)
+
+			val wallpaper = provider.next(AppSettings(), portraitScreen, emptySet()).getOrThrow()
+			val metadata = wallpaper.metadata
+
+			assertEquals("https://example.org/$sourceSlug/img-$sourceSlug", metadata?.sourceUrl)
+			assertEquals("https://api.openverse.org/v1/images/img-$sourceSlug/thumb/", metadata?.thumbnailUrl)
+			assertEquals(expectedSource, metadata?.upstreamSource)
+			assertEquals(expectedLicense, metadata?.licenseType)
+			assertEquals("https://creativecommons.org/licenses/$licenseCode/", metadata?.licenseUrl)
+			assertEquals("Romary Smith", metadata?.photographerName)
+			assertEquals("https://example.org/users/romary", metadata?.photographerUrl)
+			assertEquals("\"Sample Work\" by Romary Smith", metadata?.legalAttribution)
+			assertEquals("Photo by Romary Smith on $expectedSource · $expectedLicense", metadata?.displayCredit)
+			assertEquals(
+				"\"Sample Work\" by Romary Smith - https://example.org/$sourceSlug/img-$sourceSlug",
+				metadata?.galleryDescription
+			)
+		}
+	}
+
+	@Test
+	fun `missing or blank foreign_landing_url falls back to Openverse entry page`() = runTest {
+		everySearch() returns makePage(
+			makeImage(id = "null-landing", foreignLandingUrl = null),
+			makeImage(id = "blank-landing", foreignLandingUrl = "   ")
+		)
+
+		val first = provider.next(AppSettings(), portraitScreen, emptySet()).getOrThrow()
+		val second = provider.next(AppSettings(), portraitScreen, emptySet()).getOrThrow()
+
+		assertEquals("https://openverse.org/image/${first.identity.id}", first.metadata?.sourceUrl)
+		assertEquals("https://openverse.org/image/${second.identity.id}", second.metadata?.sourceUrl)
+	}
+
+	@Test
+	fun `Retrofit client deserializes live Openverse schema and populates metadata`() = runTest {
+		val server = MockWebServer()
+		server.enqueue(
+			MockResponse()
+				.setResponseCode(200)
+				.setHeader("Content-Type", "application/json")
+				.setBody(sampleSearchResponseJson())
+		)
+
+		try {
+			server.start()
+			val json = Json { ignoreUnknownKeys = true }
+
+			val api = Retrofit.Builder()
+				.baseUrl(server.url("/"))
+				.client(OkHttpClient())
+				.addConverterFactory(json.asConverterFactory("application/json".toMediaType()))
+				.build()
+				.create(OpenverseApiService::class.java)
+
+			val realProvider = OpenverseProvider(api)
+			val wallpaper = realProvider.next(AppSettings(searchQuery = "mountain"), landscapeScreen, emptySet()).getOrThrow()
+			val metadata = checkNotNull(wallpaper.metadata)
+
+			assertEquals("openverse_834f0fb2-0c99-400c-8a53-0f1ea0b6ed70", wallpaper.identity.qualified)
+			assertEquals("https://upload.wikimedia.org/wikipedia/commons/b/b1/Central_Tian_Shan_mountains.jpg", wallpaper.directUrl)
+			assertEquals("Photo by Chen Zhao on Wikimedia · CC BY 2.0", metadata.displayCredit)
+			assertEquals(
+				"\"Central Tian Shan mountains\" by Chen Zhao is licensed under CC BY 2.0. To view a copy of this license, visit https://creativecommons.org/licenses/by/2.0/. - https://commons.wikimedia.org/w/index.php?curid=8723906",
+				metadata.galleryDescription
+			)
+
+			assertEquals(
+				"https://commons.wikimedia.org/w/index.php?curid=8723906",
+				wallpaper.identity.pageUrl(mapOf(wallpaper.identity.qualified to metadata))
+			)
+		} finally {
+			server.shutdown()
+		}
+	}
+
+	private fun sampleSearchResponseJson() =
+		"""
+		{
+		  "result_count": 240,
+		  "page_count": 12,
+		  "page_size": 20,
+		  "page": 1,
+		  "results": [
+		    {
+		      "id": "834f0fb2-0c99-400c-8a53-0f1ea0b6ed70",
+		      "title": "Central Tian Shan mountains",
+		      "indexed_on": "2020-07-23T15:14:28.125882Z",
+		      "foreign_landing_url": "https://commons.wikimedia.org/w/index.php?curid=8723906",
+		      "url": "https://upload.wikimedia.org/wikipedia/commons/b/b1/Central_Tian_Shan_mountains.jpg",
+		      "creator": "Chen Zhao",
+		      "creator_url": "https://www.flickr.com/photos/75275041@N00",
+		      "license": "by",
+		      "license_version": "2.0",
+		      "license_url": "https://creativecommons.org/licenses/by/2.0/",
+		      "provider": "wikimedia",
+		      "source": "wikimedia",
+		      "category": null,
+		      "filesize": 6006075,
+		      "filetype": "jpg",
+		      "tags": [],
+		      "attribution": "\"Central Tian Shan mountains\" by Chen Zhao is licensed under CC BY 2.0. To view a copy of this license, visit https://creativecommons.org/licenses/by/2.0/.",
+		      "fields_matched": ["title", "description"],
+		      "mature": false,
+		      "height": 2358,
+		      "width": 3192,
+		      "thumbnail": "https://api.openverse.org/v1/images/834f0fb2-0c99-400c-8a53-0f1ea0b6ed70/thumb/",
+		      "detail_url": "https://api.openverse.org/v1/images/834f0fb2-0c99-400c-8a53-0f1ea0b6ed70/",
+		      "related_url": "https://api.openverse.org/v1/images/834f0fb2-0c99-400c-8a53-0f1ea0b6ed70/related/",
+		      "unstable__sensitivity": []
+		    }
+		  ]
+		}
+		""".trimIndent()
 
 	companion object {
 		private val CURATED_SOURCES = setOf("flickr", "wikimedia", "nasa", "rawpixel", "stocksnap")

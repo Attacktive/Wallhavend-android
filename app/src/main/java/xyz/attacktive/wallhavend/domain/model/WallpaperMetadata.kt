@@ -8,13 +8,15 @@ data class WallpaperMetadata(
 	val thumbnailUrl: String? = null,
 	val upstreamSource: String? = null,
 	val licenseType: String? = null,
+	val licenseUrl: String? = null,
 	val photographerName: String? = null,
 	val photographerUsername: String? = null,
 	val photographerUrl: String? = null,
 	val attributionText: String? = null,
-	val attributionHtml: String? = null
+	val attributionHtml: String? = null,
+	val legalAttribution: String? = null
 ) {
-	val displayCredit: String? get() {
+	private val authorCredit: String? get() {
 		if (!attributionText.isNullOrBlank()) {
 			return attributionText
 		}
@@ -32,13 +34,41 @@ data class WallpaperMetadata(
 		}
 	}
 
+	val displayCredit: String? get() {
+		val credit = authorCredit
+		val license = licenseType?.takeIf { it.isNotBlank() && !it.equals("free", ignoreCase = true) }
+
+		return when {
+			credit != null && license != null -> "$credit · $license"
+			credit != null -> credit
+			else -> license
+		}
+	}
+
 	val galleryDescription: String? get() {
 		val parts = mutableListOf<String>()
-		displayCredit?.let { parts += it }
+		val cleanSourceUrl = sourceUrl?.takeIf { it.isNotBlank() }
+		val cleanLegalAttribution = legalAttribution?.takeIf { it.isNotBlank() }
+		if (cleanLegalAttribution != null) {
+			parts += cleanLegalAttribution
+			if (cleanSourceUrl != null && cleanSourceUrl !in cleanLegalAttribution) {
+				parts += cleanSourceUrl
+			}
 
-		sourceUrl?.takeIf { it.isNotBlank() }?.let { parts += it }
+			return parts.joinToString(" - ").takeIf { it.isNotBlank() }
+		}
 
-		licenseType?.takeIf { it.isNotBlank() }?.let { parts += "License: $it" }
+		authorCredit?.let { parts += it }
+
+		cleanSourceUrl?.let { parts += it }
+
+		val cleanLicenseType = licenseType?.takeIf { it.isNotBlank() }
+		val cleanLicenseUrl = licenseUrl?.takeIf { it.isNotBlank() }
+		when {
+			cleanLicenseType != null && cleanLicenseUrl != null -> parts += "License: $cleanLicenseType ($cleanLicenseUrl)"
+			cleanLicenseType != null -> parts += "License: $cleanLicenseType"
+			cleanLicenseUrl != null -> parts += "License: $cleanLicenseUrl"
+		}
 
 		return parts.joinToString(" - ").takeIf { it.isNotBlank() }
 	}

@@ -1,9 +1,12 @@
 package xyz.attacktive.wallhavend.data.api.dto
 
+import java.util.Locale
+import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import android.annotation.SuppressLint
 import xyz.attacktive.wallhavend.domain.model.Wallpaper
 import xyz.attacktive.wallhavend.domain.model.WallpaperIdentity
+import xyz.attacktive.wallhavend.domain.model.WallpaperMetadata
 import xyz.attacktive.wallhavend.domain.model.WallpaperSource
 
 /**
@@ -18,8 +21,67 @@ data class OpenverseImageDto(
 	val id: String,
 	val url: String? = null,
 	val width: Int? = null,
-	val height: Int? = null
+	val height: Int? = null,
+	val thumbnail: String? = null,
+	val source: String? = null,
+	@SerialName("foreign_landing_url") val foreignLandingUrl: String? = null,
+	val creator: String? = null,
+	@SerialName("creator_url") val creatorUrl: String? = null,
+	val license: String? = null,
+	@SerialName("license_version") val licenseVersion: String? = null,
+	@SerialName("license_url") val licenseUrl: String? = null,
+	val attribution: String? = null
 )
 
-/** [WallpaperIdentity.pageUrl] is the Openverse entry for the id; Openverse only indexes what other sites host, so the origin page stays out of the model. */
-fun OpenverseImageDto.toDomain() = Wallpaper(identity = WallpaperIdentity(WallpaperSource.OPENVERSE, id), directUrl = checkNotNull(url))
+fun OpenverseImageDto.toDomain() = Wallpaper(
+	identity = WallpaperIdentity(WallpaperSource.OPENVERSE, id),
+	directUrl = checkNotNull(url),
+	metadata = WallpaperMetadata(
+		sourceUrl = foreignLandingUrl.normalizedOrNull() ?: WallpaperIdentity(WallpaperSource.OPENVERSE, id).pageUrl,
+		thumbnailUrl = thumbnail.normalizedOrNull(),
+		upstreamSource = source.toOpenverseSourceDisplayName(),
+		licenseType = formatOpenverseLicense(license, licenseVersion),
+		licenseUrl = licenseUrl.normalizedOrNull(),
+		photographerName = creator.normalizedSingleLineOrNull(),
+		photographerUrl = creatorUrl.normalizedOrNull(),
+		legalAttribution = attribution.normalizedSingleLineOrNull()
+	)
+)
+
+private val WHITESPACE_REGEX = Regex("\\s+")
+private val CC_LICENSES = setOf("by", "by-sa", "by-nd", "by-nc", "by-nc-sa", "by-nc-nd")
+
+private fun String?.normalizedOrNull() = this?.trim()?.takeIf { it.isNotEmpty() }
+
+private fun String?.normalizedSingleLineOrNull() =
+	this?.replace(WHITESPACE_REGEX, " ")
+		?.trim()
+		?.takeIf { it.isNotEmpty() }
+
+private fun String?.toOpenverseSourceDisplayName(): String? {
+	val normalized = normalizedOrNull() ?: return null
+
+	return when (normalized.lowercase(Locale.ROOT)) {
+		"flickr" -> "Flickr"
+		"wikimedia" -> "Wikimedia"
+		"nasa" -> "NASA"
+		"rawpixel" -> "Rawpixel"
+		"stocksnap" -> "StockSnap"
+		else -> normalized.replaceFirstChar { it.titlecase(Locale.ROOT) }
+	}
+}
+
+private fun formatOpenverseLicense(license: String?, version: String?): String? {
+	val rawCode = license.normalizedOrNull() ?: return null
+	val code = rawCode.lowercase(Locale.ROOT)
+	val base = when {
+		code in CC_LICENSES -> "CC ${code.uppercase(Locale.ROOT)}"
+		code == "cc0" -> "CC0"
+		code == "pdm" -> "PDM"
+		else -> rawCode.uppercase(Locale.ROOT)
+	}
+
+	val normalizedVersion = version.normalizedOrNull() ?: return base
+
+	return "$base $normalizedVersion"
+}

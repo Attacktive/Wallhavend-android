@@ -213,6 +213,39 @@ class MediaStoreExporterTest {
 	}
 
 	@Test
+	fun `save embeds Openverse legalAttribution and sourceUrl into exported JPEG EXIF metadata`() {
+		val contentResolver = mockk<ContentResolver>(relaxed = true)
+		val uri = mockk<Uri>()
+		val outputStream = ByteArrayOutputStream()
+		val jpegBytes = java.util.Base64.getDecoder().decode(
+			"/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwhMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAARCAACAAIDASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/9oADAMBAAIRAxEAPwD3+iiigD//2Q=="
+		)
+
+		val file = temporaryFolder.newFile("openverse_123.jpg").also { it.writeBytes(jpegBytes) }
+
+		every { contentResolver.insert(any(), any()) } returns uri
+		every { contentResolver.openOutputStream(uri) } returns outputStream
+		every { contentResolver.update(uri, any(), null, null) } returns 1
+
+		val legalAttribution = "\"Central Tian Shan mountains\" by Chen Zhao is licensed under CC BY 2.0. To view a copy of this license, visit https://creativecommons.org/licenses/by/2.0/."
+		val metadata = WallpaperMetadata(
+			sourceUrl = "https://commons.wikimedia.org/w/index.php?curid=8723906",
+			upstreamSource = "Wikimedia",
+			licenseType = "CC BY 2.0",
+			licenseUrl = "https://creativecommons.org/licenses/by/2.0/",
+			photographerName = "Chen Zhao",
+			legalAttribution = legalAttribution
+		)
+
+		MediaStoreExporter(contentResolver).save(file, "image/jpeg", metadata)
+
+		val exportedFile = temporaryFolder.newFile("exported_openverse.jpg").also { it.writeBytes(outputStream.toByteArray()) }
+
+		val actualDescription = ExifInterface(exportedFile).getAttribute(ExifInterface.TAG_IMAGE_DESCRIPTION)
+		assertEquals("$legalAttribution - https://commons.wikimedia.org/w/index.php?curid=8723906", actualDescription)
+	}
+
+	@Test
 	fun `save creates temporary file outside wallpapers directory and leaves no scratch files`() {
 		val contentResolver = mockk<ContentResolver>(relaxed = true)
 		val uri = mockk<Uri>()

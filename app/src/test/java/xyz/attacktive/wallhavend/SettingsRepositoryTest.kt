@@ -374,4 +374,25 @@ class SettingsRepositoryTest {
 
 		assertTrue(afterUnblock.wallpaperMetadata.isEmpty())
 	}
+
+	@Test
+	fun `rememberMetadata round-trips licenseUrl and legalAttribution`() = runTest {
+		val repository = createRepository()
+		val identity = WallpaperIdentity(WallpaperSource.OPENVERSE, "834f0fb2-0c99-400c-8a53-0f1ea0b6ed70")
+		val metadata = WallpaperMetadata(
+			sourceUrl = "https://commons.wikimedia.org/w/index.php?curid=8723906",
+			thumbnailUrl = "https://api.openverse.org/v1/images/834f0fb2-0c99-400c-8a53-0f1ea0b6ed70/thumb/",
+			upstreamSource = "Wikimedia",
+			licenseType = "CC BY 2.0",
+			licenseUrl = "https://creativecommons.org/licenses/by/2.0/",
+			photographerName = "Chen Zhao",
+			photographerUrl = "https://www.flickr.com/photos/75275041@N00",
+			legalAttribution = "\"Central Tian Shan mountains\" by Chen Zhao is licensed under CC BY 2.0. To view a copy of this license, visit https://creativecommons.org/licenses/by/2.0/."
+		)
+
+		repository.rememberMetadata(identity, metadata)
+
+		val stored = repository.settings.first { identity.qualified in it.wallpaperMetadata }.wallpaperMetadata[identity.qualified]
+		assertEquals(metadata, stored)
+	}
 }

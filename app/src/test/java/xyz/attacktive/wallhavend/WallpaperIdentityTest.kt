@@ -153,4 +153,73 @@ class WallpaperIdentityTest {
 			metadata.galleryDescription
 		)
 	}
+
+	@Test
+	fun `displayCredit appends named licenses while keeping Pexafy free license hidden`() {
+		val openverseMetadata = WallpaperMetadata(
+			upstreamSource = "Wikimedia",
+			licenseType = "CC BY-SA 2.5",
+			photographerName = "Daiju Azuma"
+		)
+
+		val sourceOnlyMetadata = WallpaperMetadata(
+			upstreamSource = "Rawpixel",
+			licenseType = "CC0 1.0"
+		)
+
+		val licenseOnlyMetadata = WallpaperMetadata(licenseType = "CC0 1.0")
+		val pexafyMetadata = WallpaperMetadata(
+			upstreamSource = "Pexels",
+			licenseType = "free",
+			photographerName = "Jane Doe"
+		)
+
+		assertEquals("Photo by Daiju Azuma on Wikimedia · CC BY-SA 2.5", openverseMetadata.displayCredit)
+		assertEquals("Photo on Rawpixel · CC0 1.0", sourceOnlyMetadata.displayCredit)
+		assertEquals("CC0 1.0", licenseOnlyMetadata.displayCredit)
+		assertEquals("Photo by Jane Doe on Pexels", pexafyMetadata.displayCredit)
+	}
+
+	@Test
+	fun `galleryDescription prefers legalAttribution with sourceUrl and falls back to formatted licenseUrl`() {
+		val openverseMetadata = WallpaperMetadata(
+			sourceUrl = "https://commons.wikimedia.org/w/index.php?curid=8723906",
+			upstreamSource = "Wikimedia",
+			licenseType = "CC BY 2.0",
+			licenseUrl = "https://creativecommons.org/licenses/by/2.0/",
+			photographerName = "Chen Zhao",
+			legalAttribution = "\"Central Tian Shan mountains\" by Chen Zhao is licensed under CC BY 2.0. To view a copy of this license, visit https://creativecommons.org/licenses/by/2.0/."
+		)
+
+		val fallbackMetadata = WallpaperMetadata(
+			sourceUrl = "https://www.flickr.com/photos/example/123",
+			upstreamSource = "Flickr",
+			licenseType = "CC BY 2.0",
+			licenseUrl = "https://creativecommons.org/licenses/by/2.0/",
+			photographerName = "Seluryar"
+		)
+
+		assertEquals(
+			"\"Central Tian Shan mountains\" by Chen Zhao is licensed under CC BY 2.0. To view a copy of this license, visit https://creativecommons.org/licenses/by/2.0/. - https://commons.wikimedia.org/w/index.php?curid=8723906",
+			openverseMetadata.galleryDescription
+		)
+
+		assertEquals(
+			"Photo by Seluryar on Flickr - https://www.flickr.com/photos/example/123 - License: CC BY 2.0 (https://creativecommons.org/licenses/by/2.0/)",
+			fallbackMetadata.galleryDescription
+		)
+	}
+
+	@Test
+	fun `an Openverse identity prefers foreign_landing_url from metadata and falls back to its Openverse page`() {
+		val identity = WallpaperIdentity(WallpaperSource.OPENVERSE, "834f0fb2-0c99-400c-8a53-0f1ea0b6ed70")
+		val metadata = WallpaperMetadata(sourceUrl = "https://commons.wikimedia.org/w/index.php?curid=8723906")
+
+		assertEquals(
+			"https://commons.wikimedia.org/w/index.php?curid=8723906",
+			identity.pageUrl(mapOf(identity.qualified to metadata))
+		)
+
+		assertEquals("https://openverse.org/image/834f0fb2-0c99-400c-8a53-0f1ea0b6ed70", identity.pageUrl(emptyMap()))
+	}
 }
