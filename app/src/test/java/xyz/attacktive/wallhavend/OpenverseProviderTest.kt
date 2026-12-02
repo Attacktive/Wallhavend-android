@@ -37,34 +37,11 @@ class OpenverseProviderTest {
 	private val squareScreen = ScreenInfo("1x1", 1440, 1440)
 
 	/** Comfortably larger than any screen here, so a result only ever gets dropped when a test means it to. */
-	private fun makeImage(
-		id: String,
-		url: String? = "https://cdn/$id.jpg",
-		width: Int? = 4000,
-		height: Int? = 4000,
-		thumbnail: String? = null,
-		source: String? = null,
-		foreignLandingUrl: String? = null,
-		creator: String? = null,
-		creatorUrl: String? = null,
-		license: String? = null,
-		licenseVersion: String? = null,
-		licenseUrl: String? = null,
-		attribution: String? = null
-	) = OpenverseImageDto(
+	private fun makeImage(id: String, url: String? = "https://cdn/$id.jpg", width: Int? = 4000, height: Int? = 4000) = OpenverseImageDto(
 		id = id,
 		url = url,
 		width = width,
-		height = height,
-		thumbnail = thumbnail,
-		source = source,
-		foreignLandingUrl = foreignLandingUrl,
-		creator = creator,
-		creatorUrl = creatorUrl,
-		license = license,
-		licenseVersion = licenseVersion,
-		licenseUrl = licenseUrl,
-		attribution = attribution
+		height = height
 	)
 
 	private fun makePage(vararg images: OpenverseImageDto, pageCount: Int = 1, page: Int = 1) = OpenverseSearchResponseDto(pageCount = pageCount, page = page, results = images.toList())
@@ -377,8 +354,7 @@ class OpenverseProviderTest {
 		for ((input, expected) in cases) {
 			val (sourceSlug, licenseCode, licenseVersion) = input
 			val (expectedSource, expectedLicense) = expected
-			val image = makeImage(
-				id = "img-$sourceSlug",
+			val image = makeImage(id = "img-$sourceSlug").copy(
 				thumbnail = "https://api.openverse.org/v1/images/img-$sourceSlug/thumb/",
 				source = sourceSlug,
 				foreignLandingUrl = "https://example.org/$sourceSlug/img-$sourceSlug",
@@ -414,8 +390,8 @@ class OpenverseProviderTest {
 	@Test
 	fun `missing or blank foreign_landing_url falls back to Openverse entry page`() = runTest {
 		everySearch() returns makePage(
-			makeImage(id = "null-landing", foreignLandingUrl = null),
-			makeImage(id = "blank-landing", foreignLandingUrl = "   ")
+			makeImage(id = "null-landing").copy(foreignLandingUrl = null),
+			makeImage(id = "blank-landing").copy(foreignLandingUrl = "   ")
 		)
 
 		val first = provider.next(AppSettings(), portraitScreen, emptySet()).getOrThrow()
