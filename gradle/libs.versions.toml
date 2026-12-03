@@ -1,7 +1,7 @@
 [versions]
 agp = "9.5.3"
 kotlin = "2.4.21"
-detekt = "2.0.0-alpha.6"
+detekt = "2.0.0-alpha.7"
 ksp = "2.3.14"
 hilt = "2.60.1"
 hiltNavigationCompose = "1.4.0"
