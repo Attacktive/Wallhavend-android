@@ -32,8 +32,8 @@ android {
 		applicationId = "xyz.attacktive.wallhavend"
 		minSdk = 26
 		targetSdk = 37
-		versionCode = 62
-		versionName = "2.5.1"
+		versionCode = 63
+		versionName = "2.5.2"
 		testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 	}
 
