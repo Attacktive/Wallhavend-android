@@ -20,7 +20,7 @@ activityCompose = "1.13.0"
 junit = "4.13.2"
 androidxTestRunner = "1.7.0"
 coroutinesTest = "1.11.0"
-mockk = "1.14.12"
+mockk = "1.14.13"
 exifinterface = "1.4.2"
 xmpcore = "6.1.11"
 
