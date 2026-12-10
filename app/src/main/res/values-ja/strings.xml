@@ -104,6 +104,7 @@
 	<string name="cd_delete">削除</string>
 	<string name="cd_back">戻る</string>
 	<string name="preview_action_apply">適用</string>
+	<string name="preview_apply_failed">壁紙の変更を確認できませんでした。もう一度試すか、別の画像を選んでください。</string>
 	<string name="preview_action_save">保存</string>
 	<string name="preview_action_remove">削除</string>
 	<string name="preview_action_block">ブロック</string>

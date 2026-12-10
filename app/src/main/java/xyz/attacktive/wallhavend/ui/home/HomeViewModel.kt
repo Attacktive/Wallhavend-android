@@ -34,6 +34,7 @@ import xyz.attacktive.wallhavend.domain.service.WallpaperFileManager
 import xyz.attacktive.wallhavend.domain.service.WallpaperMutationCoordinator
 import xyz.attacktive.wallhavend.domain.service.WallpaperRotationExecutor
 import xyz.attacktive.wallhavend.domain.service.WallpaperService
+import xyz.attacktive.wallhavend.ui.preview.PreviewApplyRequest
 
 @HiltViewModel
 class HomeViewModel @Inject constructor(
@@ -105,7 +106,7 @@ class HomeViewModel @Inject constructor(
 
 	fun updateNow() = WallpaperService.updateNow(context)
 
-	fun applyFromPool(path: String) = WallpaperService.applyPath(context, path)
+	internal val previewApply = PreviewApplyRequest { path, onResult -> WallpaperService.applyPath(context, path, onResult) }
 
 	fun togglePin(identity: WallpaperIdentity) {
 		viewModelScope.launch(Dispatchers.IO) {

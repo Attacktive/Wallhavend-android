@@ -47,7 +47,7 @@ class WallpaperRotationExecutorRestoreTest {
 		every { fileManager.listAll() } returns listOf(cached)
 
 		val applier = mockk<WallpaperApplier>()
-		every { applier.apply(any(), any()) } returns Result.success(0)
+		every { applier.apply(any(), any()) } returns Result.success(1)
 
 		val stateRepository = ServiceStateRepository()
 		val executor = WallpaperRotationExecutor(

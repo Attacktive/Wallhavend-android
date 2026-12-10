@@ -56,6 +56,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -65,10 +66,13 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.compose.dropUnlessResumed
 import coil.compose.AsyncImage
 import xyz.attacktive.wallhavend.R
 import xyz.attacktive.wallhavend.domain.model.WallpaperIdentity
+import xyz.attacktive.wallhavend.domain.service.WallpaperApplyResult
 import xyz.attacktive.wallhavend.ui.home.HomeViewModel
 import androidx.compose.material.icons.outlined.PushPin as PushPinOutlined
 
@@ -78,6 +82,11 @@ fun PreviewScreen(id: String, onNavigateBack: () -> Unit, viewModel: HomeViewMod
 	val pinnedIds by viewModel.pinnedIds.collectAsStateWithLifecycle()
 	val metadata by viewModel.wallpaperMetadata.collectAsStateWithLifecycle()
 	val context = LocalContext.current
+	val previewApply = viewModel.previewApply
+
+	LifecycleResumeEffect(previewApply) {
+		onPauseOrDispose { previewApply.leavePreview() }
+	}
 
 	/**
 	 * An empty pool means either it is still loading (empty on the first frame) or the last wallpaper was just deleted.
@@ -234,9 +243,15 @@ fun PreviewScreen(id: String, onNavigateBack: () -> Unit, viewModel: HomeViewMod
 				PreviewAction(
 					icon = Icons.Default.Wallpaper,
 					label = stringResource(R.string.preview_action_apply),
-					onClick = {
-						viewModel.applyFromPool(currentPath)
-						goHome(context)
+					enabled = !previewApply.pending,
+					onClick = dropUnlessResumed {
+						previewApply.apply(currentPath) { result ->
+							when (result) {
+								WallpaperApplyResult.APPLIED -> goHome(context)
+								WallpaperApplyResult.FILE_UNAVAILABLE -> Toast.makeText(context, R.string.picker_file_unavailable, Toast.LENGTH_LONG).show()
+								WallpaperApplyResult.FAILED -> Toast.makeText(context, R.string.preview_apply_failed, Toast.LENGTH_LONG).show()
+							}
+						}
 					}
 				)
 
@@ -340,9 +355,10 @@ private fun evictAndAdvance(
 }
 
 @Composable
-private fun PreviewAction(icon: ImageVector, label: String, onClick: () -> Unit) = Column(
+private fun PreviewAction(icon: ImageVector, label: String, enabled: Boolean = true, onClick: () -> Unit) = Column(
 	modifier = Modifier
-		.clickable(onClick = onClick)
+		.alpha(if (enabled) { 1f } else { 0.38f })
+		.clickable(enabled = enabled, onClick = onClick)
 		.padding(horizontal = 12.dp, vertical = 4.dp),
 	horizontalAlignment = Alignment.CenterHorizontally
 ) {

@@ -1,5 +1,6 @@
 package xyz.attacktive.wallhavend.domain.service
 
+import java.io.IOException
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -16,8 +17,13 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.ResultReceiver
 import androidx.annotation.VisibleForTesting
 import androidx.core.app.NotificationCompat
+import androidx.core.content.IntentCompat
 import dagger.hilt.android.AndroidEntryPoint
 import xyz.attacktive.wallhavend.MainActivity
 import xyz.attacktive.wallhavend.R
@@ -43,7 +49,10 @@ class WallpaperService: Service() {
 	override fun onBind(intent: Intent?) = null
 
 	override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+		val receiver = intent?.let { IntentCompat.getParcelableExtra(it, EXTRA_APPLY_RECEIVER, ResultReceiver::class.java) }
 		if (!promoteToForeground(startId)) {
+			receiver?.send(WallpaperApplyResult.FAILED.ordinal, null)
+
 			return START_NOT_STICKY
 		}
 
@@ -51,8 +60,13 @@ class WallpaperService: Service() {
 			WallpaperServiceCommand.UPDATE_NOW -> launchOneShot(startId) { executor.performUpdate(forceDownload = true) }
 			WallpaperServiceCommand.ROLL_NOW -> launchOneShot(startId) { executor.performUpdate() }
 			WallpaperServiceCommand.APPLY_PATH -> launchOneShot(startId) {
-				intent?.getStringExtra(EXTRA_PATH)
-					?.let { executor.applySpecificPath(it) }
+				val result = try {
+					intent?.getStringExtra(EXTRA_PATH)?.let { executor.applySpecificPath(it, requireWallpaperId = receiver != null) } ?: WallpaperApplyResult.FILE_UNAVAILABLE
+				} catch (_: IOException) {
+					WallpaperApplyResult.FAILED
+				}
+
+				receiver?.send(result.ordinal, null)
 			}
 
 			WallpaperServiceCommand.UNKNOWN -> stopSelfResult(startId)
@@ -139,19 +153,36 @@ class WallpaperService: Service() {
 		const val ACTION_ROLL_NOW = "xyz.attacktive.wallhavend.ROLL_NOW"
 		const val ACTION_APPLY_PATH = "xyz.attacktive.wallhavend.APPLY_PATH"
 		const val EXTRA_PATH = "path"
+		private const val EXTRA_APPLY_RECEIVER = "apply_receiver"
 
 		fun updateNow(context: Context) = start(context, ACTION_UPDATE_NOW)
 
 		fun rollNow(context: Context) = start(context, ACTION_ROLL_NOW)
 
-		fun applyPath(context: Context, path: String) {
+		internal fun applyPath(context: Context, path: String, onResult: ((WallpaperApplyResult) -> Unit)? = null) {
 			val intent = Intent(context, WallpaperService::class.java)
 				.apply {
 					action = ACTION_APPLY_PATH
 					putExtra(EXTRA_PATH, path)
 				}
 
-			context.startForegroundService(intent)
+			if (onResult != null) {
+				val receiver = object: ResultReceiver(Handler(Looper.getMainLooper())) {
+					override fun onReceiveResult(resultCode: Int, resultData: Bundle?) = onResult(WallpaperApplyResult.entries[resultCode])
+				}
+
+				intent.putExtra(EXTRA_APPLY_RECEIVER, receiver)
+			}
+
+			try {
+				context.startForegroundService(intent)
+			} catch (error: RuntimeException) {
+				if (onResult == null || (error !is IllegalStateException && error !is SecurityException)) {
+					throw error
+				}
+
+				onResult(WallpaperApplyResult.FAILED)
+			}
 		}
 
 		private fun start(context: Context, action: String) {

@@ -34,6 +34,7 @@ import xyz.attacktive.wallhavend.domain.repository.WallpaperRepository
 import xyz.attacktive.wallhavend.domain.repository.WallpaperRotationResult
 import xyz.attacktive.wallhavend.domain.service.NetworkState
 import xyz.attacktive.wallhavend.domain.service.WallpaperApplier
+import xyz.attacktive.wallhavend.domain.service.WallpaperApplyResult
 import xyz.attacktive.wallhavend.domain.service.WallpaperFileManager
 import xyz.attacktive.wallhavend.domain.service.WallpaperMutationCoordinator
 import xyz.attacktive.wallhavend.domain.service.WallpaperRotationExecutor
@@ -97,6 +98,51 @@ class WallpaperServiceMutationTest {
 	}
 
 	@Test
+	fun `a zero wallpaper ID does not replace the current wallpaper`() = runTest {
+		val file = temporaryFolder.newFile("rejected.jpg")
+		val state = ServiceStateRepository()
+		state.update { it.copy(currentWallpaperPath = "previous.jpg") }
+		val applier = mockk<WallpaperApplier>()
+		every { applier.apply(file, WallpaperTarget.HOME) } returns Result.success(0)
+		val executor = executor(fileManager = mockk(), stateRepository = state, wallpaperApplier = applier)
+
+		val result = executor.applySpecificPath(file.absolutePath)
+
+		assertEquals(WallpaperApplyResult.FAILED, result)
+		assertEquals("previous.jpg", state.state.value.currentWallpaperPath)
+	}
+
+	@Test
+	fun `a replacement without a preview retains its existing pool bookkeeping`() = runTest {
+		val file = temporaryFolder.newFile("replacement.jpg")
+		val state = ServiceStateRepository()
+		val applier = mockk<WallpaperApplier>()
+		every { applier.apply(file, WallpaperTarget.HOME) } returns Result.success(0)
+		val executor = executor(fileManager = mockk(), stateRepository = state, wallpaperApplier = applier)
+
+		executor.applySpecificPath(file.absolutePath, requireWallpaperId = false)
+
+		assertEquals(file.absolutePath, state.state.value.currentWallpaperPath)
+	}
+
+	@Test
+	fun `a missing file and a platform error are reported without changing the wallpaper`() = runTest {
+		val file = File(temporaryFolder.root, "missing.jpg")
+		val state = ServiceStateRepository()
+		state.update { it.copy(currentWallpaperPath = "previous.jpg") }
+		val applier = mockk<WallpaperApplier>()
+		val executor = executor(fileManager = mockk(), stateRepository = state, wallpaperApplier = applier)
+
+		assertEquals(WallpaperApplyResult.FILE_UNAVAILABLE, executor.applySpecificPath(file.absolutePath))
+
+		file.createNewFile()
+		every { applier.apply(file, WallpaperTarget.HOME) } returns Result.failure(SecurityException("Wallpaper changes disabled"))
+
+		assertEquals(WallpaperApplyResult.FAILED, executor.applySpecificPath(file.absolutePath))
+		assertEquals("previous.jpg", state.state.value.currentWallpaperPath)
+	}
+
+	@Test
 	fun `queued apply keeps current and previous persistence in application order`() = runTest {
 		val first = File(temporaryFolder.root, "first.jpg").also { it.writeText("first") }
 
@@ -110,12 +156,12 @@ class WallpaperServiceMutationTest {
 		every { applier.apply(first, WallpaperTarget.HOME) } answers {
 			firstEntered.countDown()
 			check(releaseFirst.await(5, TimeUnit.SECONDS))
-			Result.success(0)
+			Result.success(1)
 		}
 
 		every { applier.apply(second, WallpaperTarget.HOME) } answers {
 			secondApplied.countDown()
-			Result.success(0)
+			Result.success(2)
 		}
 
 		val settingsRepository = settingsRepository()
@@ -136,8 +182,8 @@ class WallpaperServiceMutationTest {
 		assertFalse(secondApplied.await(250, TimeUnit.MILLISECONDS))
 
 		releaseFirst.countDown()
-		firstApply.await()
-		secondApply.await()
+		assertEquals(WallpaperApplyResult.APPLIED, firstApply.await())
+		assertEquals(WallpaperApplyResult.APPLIED, secondApply.await())
 
 		assertEquals(second.absolutePath, stateRepository.state.value.currentWallpaperPath)
 		assertEquals(first.absolutePath, stateRepository.state.value.previousWallpaperPath)
@@ -173,7 +219,7 @@ class WallpaperServiceMutationTest {
 		every { applier.apply(applying, WallpaperTarget.HOME) } answers {
 			firstEntered.countDown()
 			check(releaseFirst.await(5, TimeUnit.SECONDS))
-			Result.success(0)
+			Result.success(1)
 		}
 
 		every { applier.apply(downloaded, WallpaperTarget.HOME) } answers {

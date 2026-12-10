@@ -88,30 +88,36 @@ class WallpaperRotationExecutor @Inject constructor(
 		}
 	}
 
-	suspend fun applySpecificPath(path: String) {
-		wallpaperMutationCoordinator.serialize {
-			val file = File(path)
-			if (!file.exists()) {
-				return@serialize
-			}
+	internal suspend fun applySpecificPath(path: String, requireWallpaperId: Boolean = true) = wallpaperMutationCoordinator.serialize {
+		val file = File(path)
+		if (!file.exists()) {
+			return@serialize WallpaperApplyResult.FILE_UNAVAILABLE
+		}
 
-			val settings = settingsRepository.settings.first()
-			wallpaperApplier.apply(file, settings.wallpaperTarget)
-				.onSuccess {
-					val state = stateRepository.state.value
-					val newPreviousPath = if (state.currentWallpaperPath != path) {
-						state.currentWallpaperPath
-					} else {
-						state.previousWallpaperPath
-					}
+		val settings = settingsRepository.settings.first()
+		val wallpaperId = wallpaperApplier.apply(file, settings.wallpaperTarget).getOrNull()
+		if (wallpaperId == null || (requireWallpaperId && wallpaperId == 0)) {
+			return@serialize WallpaperApplyResult.FAILED
+		}
 
-					stateRepository.update {
-						it.copy(currentWallpaperPath = path, previousWallpaperPath = newPreviousPath)
-					}
+		val state = stateRepository.state.value
+		val newPreviousPath = if (state.currentWallpaperPath != path) {
+			state.currentWallpaperPath
+		} else {
+			state.previousWallpaperPath
+		}
 
-					val lastUpdatedMs = state.lastUpdatedMs ?: System.currentTimeMillis()
-					settingsRepository.saveServiceState(lastUpdatedMs, path, newPreviousPath)
-				}
+		stateRepository.update {
+			it.copy(currentWallpaperPath = path, previousWallpaperPath = newPreviousPath)
+		}
+
+		val lastUpdatedMs = state.lastUpdatedMs ?: System.currentTimeMillis()
+		settingsRepository.saveServiceState(lastUpdatedMs, path, newPreviousPath)
+
+		if (wallpaperId == 0) {
+			WallpaperApplyResult.FAILED
+		} else {
+			WallpaperApplyResult.APPLIED
 		}
 	}
 
@@ -311,6 +317,12 @@ class WallpaperRotationExecutor @Inject constructor(
 
 	private fun NetworkCapabilities.isOnline() =
 		hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) && hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+}
+
+internal enum class WallpaperApplyResult {
+	APPLIED,
+	FILE_UNAVAILABLE,
+	FAILED
 }
 
 @VisibleForTesting(otherwise = VisibleForTesting.PRIVATE)

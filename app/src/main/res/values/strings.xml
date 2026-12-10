@@ -104,6 +104,7 @@
 	<string name="cd_delete">Delete</string>
 	<string name="cd_back">Back</string>
 	<string name="preview_action_apply">Apply</string>
+	<string name="preview_apply_failed">Couldn\'t confirm the wallpaper change. Try again or choose another image.</string>
 	<string name="preview_action_save">Save</string>
 	<string name="preview_action_remove">Remove</string>
 	<string name="preview_action_block">Block</string>

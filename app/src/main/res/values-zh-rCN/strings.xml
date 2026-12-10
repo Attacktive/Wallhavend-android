@@ -104,6 +104,7 @@
 	<string name="cd_delete">删除</string>
 	<string name="cd_back">返回</string>
 	<string name="preview_action_apply">应用</string>
+	<string name="preview_apply_failed">未能确认壁纸是否已更换。请重试或选择其他图片。</string>
 	<string name="preview_action_save">保存</string>
 	<string name="preview_action_remove">移除</string>
 	<string name="preview_action_block">屏蔽</string>

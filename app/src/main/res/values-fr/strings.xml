@@ -104,6 +104,7 @@
 	<string name="cd_delete">Supprimer</string>
 	<string name="cd_back">Retour</string>
 	<string name="preview_action_apply">Appliquer</string>
+	<string name="preview_apply_failed">Impossible de confirmer le changement de fond d’écran. Réessayez ou choisissez une autre image.</string>
 	<string name="preview_action_save">Enregistrer</string>
 	<string name="preview_action_remove">Retirer</string>
 	<string name="preview_action_block">Bloquer</string>

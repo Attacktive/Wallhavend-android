@@ -104,6 +104,7 @@
 	<string name="cd_delete">Löschen</string>
 	<string name="cd_back">Zurück</string>
 	<string name="preview_action_apply">Anwenden</string>
+	<string name="preview_apply_failed">Der Hintergrundwechsel konnte nicht bestätigt werden. Versuche es erneut oder wähle ein anderes Bild.</string>
 	<string name="preview_action_save">Speichern</string>
 	<string name="preview_action_remove">Entfernen</string>
 	<string name="preview_action_block">Blockieren</string>
