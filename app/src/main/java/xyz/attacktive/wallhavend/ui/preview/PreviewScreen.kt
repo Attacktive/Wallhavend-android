@@ -240,20 +240,7 @@ fun PreviewScreen(id: String, onNavigateBack: () -> Unit, viewModel: HomeViewMod
 					.padding(top = 24.dp, bottom = 12.dp),
 				horizontalArrangement = Arrangement.SpaceEvenly
 			) {
-				PreviewAction(
-					icon = Icons.Default.Wallpaper,
-					label = stringResource(R.string.preview_action_apply),
-					enabled = !previewApply.pending,
-					onClick = dropUnlessResumed {
-						previewApply.apply(currentPath) { result ->
-							when (result) {
-								WallpaperApplyResult.APPLIED -> goHome(context)
-								WallpaperApplyResult.FILE_UNAVAILABLE -> Toast.makeText(context, R.string.picker_file_unavailable, Toast.LENGTH_LONG).show()
-								WallpaperApplyResult.FAILED -> Toast.makeText(context, R.string.preview_apply_failed, Toast.LENGTH_LONG).show()
-							}
-						}
-					}
-				)
+				ApplyWallpaperAction(currentPath, previewApply)
 
 				val isPinned = currentIdentity.matches(pinnedIds)
 
@@ -352,6 +339,25 @@ private fun evictAndAdvance(
 		pagerState.animateScrollToPage(target)
 		evict()
 	}
+}
+
+@Composable
+private fun ApplyWallpaperAction(path: String, request: PreviewApplyRequest) {
+	val context = LocalContext.current
+	PreviewAction(
+		icon = Icons.Default.Wallpaper,
+		label = stringResource(R.string.preview_action_apply),
+		enabled = !request.pending,
+		onClick = dropUnlessResumed {
+			request.apply(path) { result ->
+				when (result) {
+					WallpaperApplyResult.APPLIED -> goHome(context)
+					WallpaperApplyResult.FILE_UNAVAILABLE -> Toast.makeText(context, R.string.picker_file_unavailable, Toast.LENGTH_LONG).show()
+					WallpaperApplyResult.FAILED -> Toast.makeText(context, R.string.preview_apply_failed, Toast.LENGTH_LONG).show()
+				}
+			}
+		}
+	)
 }
 
 @Composable
