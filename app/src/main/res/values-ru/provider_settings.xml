@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+	<string name="provider_wallhaven_key">Ключ API Wallhaven (необязательно, нужен для NSFW)</string>
+	<string name="provider_pexafy_setup_required">Для Pexafy требуется ключ API. Источник останется неактивным, пока вы не сохраните ключ и не включите Pexafy.</string>
+	<string name="provider_pexafy_cancel_setup">Отмена</string>
+	<string name="provider_pexafy_save_enable">Сохранить и включить Pexafy</string>
+	<string name="provider_pexafy_remove_disable">Удалить ключ и отключить Pexafy</string>
+	<string name="provider_key_remove">Удалить ключ</string>
+	<string name="provider_key_save">Сохранить ключ</string>
+	<string name="provider_key_choose_replacement">Выберите Wallhaven или Openverse выше перед удалением ключа. Текущий ключ останется сохранённым, пока вы не подтвердите удаление.</string>
+	<string name="provider_key_unsaved">Изменения вступят в силу только после сохранения.</string>
+	<string name="provider_key_not_validated">Сохранение не проверяет действительность ключа. Ошибки учётных данных, квоты и подключения сообщаются при использовании Pexafy.</string>
+</resources>
