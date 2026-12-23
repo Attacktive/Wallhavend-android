@@ -38,7 +38,7 @@ jobs:
           mv app/build/outputs/bundle/release/app-release.aab "app/build/outputs/bundle/release/Wallhavend-${GITHUB_REF_NAME}.aab"
 
       - name: 'Upload APK to GitHub Releases'
-        uses: 'softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5'
+        uses: 'softprops/action-gh-release@b8fc24e13ab96efed5a0dd7ec0e96411a26065e3'
         with:
           files: |
             app/build/outputs/apk/release/Wallhavend-${{ github.ref_name }}.apk
