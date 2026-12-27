@@ -1,5 +1,6 @@
 package xyz.attacktive.wallhavend.domain.repository
 
+import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.async
@@ -8,6 +9,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.Json
+import android.os.SystemClock
 import retrofit2.HttpException
 import xyz.attacktive.wallhavend.data.api.PexafyApiService
 import xyz.attacktive.wallhavend.data.api.dto.PexafyPhotoDto
@@ -30,7 +32,7 @@ class PexafyProvider(
 	private val clock: () -> Long
 ): WallpaperProvider {
 	@Inject
-	constructor(pexafyApiService: PexafyApiService): this(pexafyApiService, System::currentTimeMillis)
+	constructor(pexafyApiService: PexafyApiService): this(pexafyApiService, SystemClock::elapsedRealtime)
 
 	override val source = WallpaperSource.PEXAFY
 
@@ -38,11 +40,52 @@ class PexafyProvider(
 	private var cache = ArrayDeque<PexafyPhotoDto>()
 	private var cachePopulatedAtMs = 0L
 	private var cacheKey: SearchKey? = null
-	private var cursorStates = mutableMapOf<QueryWindow, CursorState>()
+	private val cursorStates = ConcurrentHashMap<QueryWindow, CursorState>()
 	private var servedIds = mutableSetOf<String>()
-	private var lastApiKey: String? = null
 	private var lastAdmittedResults = listOf<PexafyPhotoDto>()
-	private var rateLimitedUntilMs = 0L
+	private val budgets = mutableMapOf<String, SearchBudget>()
+	private lateinit var budget: SearchBudget
+
+	// The selection mutex serializes batches, but searches in the same batch run concurrently.
+	private inner class SearchBudget {
+		private val starts = ArrayDeque<Long>()
+		private var cooldownUntilMs = 0L
+
+		fun expired(now: Long) = now >= cooldownUntilMs && (starts.isEmpty() || now - starts.last() >= REQUEST_WINDOW_MS)
+
+		fun checkCooldown(now: Long) {
+			if (now < cooldownUntilMs) {
+				throw rateLimitUntil(cooldownUntilMs, now)
+			}
+		}
+
+		fun availableRequests(now: Long): Int {
+			while (starts.isNotEmpty() && now - starts.first() >= REQUEST_WINDOW_MS) {
+				starts.removeFirst()
+			}
+
+			return MAX_REQUESTS_PER_MINUTE - starts.size
+		}
+
+		fun localRateLimit(now: Long) = rateLimitUntil(starts.first() + REQUEST_WINDOW_MS, now)
+
+		@Synchronized
+		fun recordRequest() {
+			val now = clock()
+			checkCooldown(now)
+			starts.addLast(now)
+		}
+
+		@Synchronized
+		fun startCooldown(retryAfter: Long?): RateLimitedException {
+			val seconds = retryAfter ?: DEFAULT_RETRY_AFTER_SECONDS
+			cooldownUntilMs = maxOf(cooldownUntilMs, clock() + seconds * 1_000L)
+
+			return RateLimitedException(source, retryAfter)
+		}
+
+		private fun rateLimitUntil(until: Long, now: Long) = RateLimitedException(source, (until - now + 999L) / 1_000L)
+	}
 
 	private data class SearchKey(
 		val apiKey: String,
@@ -82,12 +125,10 @@ class PexafyProvider(
 
 	override suspend fun next(settings: AppSettings, screenInfo: ScreenInfo, blockedIds: Set<String>) = mutex.withLock {
 		val key = settings.toSearchKey(screenInfo)
-		val precheckFailure = prepareSearchState(key)
-		if (precheckFailure != null) {
-			return@withLock Result.failure(precheckFailure)
+		val selection = runCatching {
+			prepareSearchState(key)
+			selectNext(key, blockedIds)
 		}
-
-		val selection = runCatching { selectNext(key, blockedIds) }
 
 		val photo = selection.getOrElse { exception -> return@withLock Result.failure(exception) }
 			?: return@withLock Result.failure(NoResultsException())
@@ -97,26 +138,16 @@ class PexafyProvider(
 		Result.success(photo.toDomain())
 	}
 
-	private fun prepareSearchState(key: SearchKey): Throwable? {
+	private fun prepareSearchState(key: SearchKey) {
 		if (key.apiKey.isEmpty()) {
-			return MissingApiKeyException(WallpaperSource.PEXAFY)
-		}
-
-		if (key.apiKey != lastApiKey) {
-			lastApiKey = key.apiKey
-			rateLimitedUntilMs = 0L
+			throw MissingApiKeyException(source)
 		}
 
 		val now = clock()
-		if (now < rateLimitedUntilMs) {
-			val remainingSeconds = ((rateLimitedUntilMs - now + 999L) / 1_000L).coerceAtLeast(1L)
-
-			return RateLimitedException(WallpaperSource.PEXAFY, remainingSeconds)
-		}
-
+		budgets.values.removeAll { it.expired(now) }
+		budget = budgets.getOrPut(key.apiKey) { SearchBudget() }
+		budget.checkCooldown(now)
 		refreshCacheLifecycle(key, now)
-
-		return null
 	}
 
 	private fun refreshCacheLifecycle(key: SearchKey, now: Long) {
@@ -136,10 +167,8 @@ class PexafyProvider(
 	}
 
 	private suspend fun selectNext(key: SearchKey, blockedIds: Set<String>): PexafyPhotoDto? {
-		var refetches = 0
-		var totalRequestsInCall = 0
+		var remainingRequests = MAX_REQUESTS_PER_SELECTION
 		var fallbackCandidate: PexafyPhotoDto? = null
-		val allWindows = allWindowsFor(key)
 
 		while (true) {
 			val (freshCandidate, seenCandidate) = pollCachedCandidate(blockedIds)
@@ -151,14 +180,24 @@ class PexafyProvider(
 				return freshCandidate
 			}
 
-			val windows = nextRefetchWindows(key, refetches, totalRequestsInCall) ?: return recycleFallback(fallbackCandidate, blockedIds)
-			refetches++
-			totalRequestsInCall += windows.size
-
-			val fetchedCount = refetch(key, windows).getOrThrow()
-			if (isExhausted(allWindows, fetchedCount)) {
+			val active = activeWindowsFor(key)
+			if (active.isEmpty()) {
 				return recycleFallback(fallbackCandidate, blockedIds)
 			}
+
+			val now = clock()
+			val available = budget.availableRequests(now)
+			if (available == 0) {
+				return recycleFallback(fallbackCandidate, blockedIds) ?: throw budget.localRateLimit(now)
+			}
+
+			if (remainingRequests == 0) {
+				return recycleFallback(fallbackCandidate, blockedIds)
+			}
+
+			val windows = active.take(minOf(MAX_WINDOWS_PER_REFETCH, remainingRequests, available))
+			remainingRequests -= windows.size
+			refetch(key, windows)
 		}
 	}
 
@@ -179,30 +218,6 @@ class PexafyProvider(
 		}
 
 		return null to firstSeen
-	}
-
-	private fun nextRefetchWindows(key: SearchKey, refetches: Int, totalRequestsInCall: Int): List<QueryWindow>? {
-		val remainingBudget = (MAX_REQUESTS_PER_SELECTION - totalRequestsInCall).coerceAtLeast(0)
-		if (refetches >= MAX_REFETCHES || remainingBudget <= 0) {
-			return null
-		}
-
-		val active = activeWindowsFor(key)
-		if (active.isEmpty()) {
-			return null
-		}
-
-		return active.take(minOf(MAX_WINDOWS_PER_REFETCH, remainingBudget))
-	}
-
-	private fun isExhausted(allWindows: List<QueryWindow>, fetchedCount: Int): Boolean {
-		if (fetchedCount > 0) {
-			return false
-		}
-
-		val now = clock()
-
-		return allWindows.all { isWindowExhausted(it, now) }
 	}
 
 	private fun isWindowExhausted(window: QueryWindow, now: Long): Boolean {
@@ -251,7 +266,7 @@ class PexafyProvider(
 		)
 	}
 
-	private suspend fun refetch(key: SearchKey, windows: List<QueryWindow>) = runCatching {
+	private suspend fun refetch(key: SearchKey, windows: List<QueryWindow>) {
 		val responses = coroutineScope {
 			windows
 				.map { window ->
@@ -265,6 +280,10 @@ class PexafyProvider(
 		val fetchedAt = clock()
 		windows.zip(responses)
 			.forEach { (window, response) ->
+				if (response == null) {
+					return@forEach
+				}
+
 				val pagination = response.pagination
 				val hasMore = pagination?.hasMore == true && !pagination.nextCursor.isNullOrBlank()
 				cursorStates[window] = CursorState(
@@ -274,7 +293,7 @@ class PexafyProvider(
 				)
 			}
 
-		val results = responses.flatMap { it.data.orEmpty() }
+		val results = responses.flatMap { it?.data.orEmpty() }
 
 		val admitted = results
 			.filter { it.downloadUrl != null && key.admits(it) }
@@ -286,24 +305,20 @@ class PexafyProvider(
 		if (admitted.isNotEmpty()) {
 			lastAdmittedResults = admitted.take(PAGE_SIZE)
 		}
-
-		results.size
 	}
 
-	private suspend fun fetchWindow(key: SearchKey, window: QueryWindow): PexafySearchResponseDto {
+	private suspend fun fetchWindow(key: SearchKey, window: QueryWindow): PexafySearchResponseDto? {
 		val cursor = validCursorFor(window)
+		budget.recordRequest()
 
 		return try {
 			validateResponse(requestWindow(key, window, cursor))
 		} catch (exception: HttpException) {
 			if (isRejectedCursor(cursor, exception)) {
+				// Reset before a sibling failure can cancel the batch; the next search still needs a slot.
 				cursorStates.remove(window)
 
-				try {
-					return validateResponse(requestWindow(key, window, null))
-				} catch (retryException: HttpException) {
-					throw mapHttpException(retryException)
-				}
+				return null
 			}
 
 			throw mapHttpException(exception)
@@ -369,12 +384,7 @@ class PexafyProvider(
 
 		return when (code) {
 			401, 403 -> InvalidApiKeyException(WallpaperSource.PEXAFY)
-			429 -> {
-				val cooldownSeconds = retryAfter ?: DEFAULT_RETRY_AFTER_SECONDS
-				rateLimitedUntilMs = clock() + cooldownSeconds * 1_000L
-				RateLimitedException(WallpaperSource.PEXAFY, retryAfter)
-			}
-
+			429 -> budget.startCooldown(retryAfter)
 			else -> exception
 		}
 	}
@@ -382,12 +392,7 @@ class PexafyProvider(
 	private fun mapErrorCode(errorCode: String?, retryAfter: Long?) = when (errorCode) {
 		"UNAUTHORIZED", "FORBIDDEN", "PLAN_RESTRICTION" -> InvalidApiKeyException(WallpaperSource.PEXAFY)
 		"QUOTA_EXCEEDED" -> QuotaExceededException(WallpaperSource.PEXAFY)
-		"RATE_LIMITED" -> {
-			val cooldownSeconds = retryAfter ?: DEFAULT_RETRY_AFTER_SECONDS
-			rateLimitedUntilMs = clock() + cooldownSeconds * 1_000L
-			RateLimitedException(WallpaperSource.PEXAFY, retryAfter)
-		}
-
+		"RATE_LIMITED" -> budget.startCooldown(retryAfter)
 		else -> null
 	}
 
@@ -408,9 +413,10 @@ class PexafyProvider(
 
 	companion object {
 		private const val PAGE_SIZE = 20
-		private const val MAX_REFETCHES = 5
 		private const val MAX_WINDOWS_PER_REFETCH = 3
 		private const val MAX_REQUESTS_PER_SELECTION = 5
+		private const val MAX_REQUESTS_PER_MINUTE = 5
+		private const val REQUEST_WINDOW_MS = 60_000L
 		private const val CURSOR_TTL_MS = 5 * 60 * 1_000L
 		private const val CACHE_TTL_MS = 24 * 60 * 60 * 1_000L
 		private const val DEFAULT_RETRY_AFTER_SECONDS = 60L

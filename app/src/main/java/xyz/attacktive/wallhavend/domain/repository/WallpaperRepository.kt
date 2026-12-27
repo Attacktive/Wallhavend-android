@@ -3,6 +3,7 @@ package xyz.attacktive.wallhavend.domain.repository
 import java.io.File
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlin.random.Random
 import xyz.attacktive.wallhavend.domain.model.AppSettings
 import xyz.attacktive.wallhavend.domain.model.InvalidApiKeyException
 import xyz.attacktive.wallhavend.domain.model.MissingApiKeyException
@@ -23,11 +24,15 @@ import xyz.attacktive.wallhavend.domain.service.WallpaperFileManager
  * Sources are tried in random order so none of them dominates, and one that fails to search or to download hands over to the next instead of failing the whole update — only an all-sources-failed run surfaces an error.
  */
 @Singleton
-class WallpaperRepository @Inject constructor(
-	private val providers: Set<@JvmSuppressWildcards WallpaperProvider>,
+class WallpaperRepository internal constructor(
+	private val providers: Set<WallpaperProvider>,
 	private val fileManager: WallpaperFileManager,
-	private val stateRepository: ServiceStateRepository = ServiceStateRepository()
+	private val stateRepository: ServiceStateRepository,
+	private val random: Random
 ) {
+	@Inject
+	constructor(providers: Set<@JvmSuppressWildcards WallpaperProvider>, fileManager: WallpaperFileManager, stateRepository: ServiceStateRepository = ServiceStateRepository()): this(providers, fileManager, stateRepository, Random.Default)
+
 	suspend fun next(settings: AppSettings, screenInfo: ScreenInfo): Result<WallpaperRotationResult> {
 		val configuredSources = settings.configuredSources
 		if (configuredSources.isEmpty() && settings.requiresPexafySetup) {
@@ -37,7 +42,7 @@ class WallpaperRepository @Inject constructor(
 		val failures = mutableListOf<Throwable>()
 
 		val enabledProviders = providers.filter { it.source in configuredSources }
-			.shuffled()
+			.shuffled(random)
 
 		val minimumWidth = screenInfo.width.takeIf { settings.avoidBlurryWallpapers }
 
@@ -78,8 +83,9 @@ class WallpaperRepository @Inject constructor(
 		minimumWidth: Int?,
 		minimumHeight: Int?
 	): Result<Pair<Wallpaper, File>> {
+		var excludedIds = blockedIds
 		repeat(MAX_CANDIDATE_ATTEMPTS) {
-			val candidate = provider.next(settings, screenInfo, blockedIds)
+			val candidate = provider.next(settings, screenInfo, excludedIds)
 				.getOrElse { error -> return Result.failure(error) }
 
 			val download = fileManager.download(candidate, minimumWidth, minimumHeight)
@@ -91,6 +97,8 @@ class WallpaperRepository @Inject constructor(
 			if (failure !is UndersizedWallpaperException) {
 				return Result.failure(failure)
 			}
+
+			excludedIds = excludedIds + candidate.identity.id
 		}
 
 		return Result.failure(NoResultsException())

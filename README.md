@@ -8,6 +8,8 @@ Android app that automatically rotates wallpapers from [Wallhaven](https://wallh
 
 Supports filtering by category, purity, license, and aspect ratio. Schedules wallpaper rotation across device sleep and performs each update as bounded background work. Android may still delay updates while the device is idle, so configured intervals are approximate. Requires a user-supplied API key for Wallhaven NSFW content and for Pexafy.
 
+Wallhavend limits Pexafy to five searches per key in a rolling 60-second window while the app process is running. Cursor retries count toward the limit; picking a cached photo does not. If a search has to wait, rotation can use another enabled source. With Pexafy alone, the app reports when to retry. A longer server cooldown still applies, and monthly quota errors are reported separately.
+
 **Min SDK:** Android 8.0 (API 26)
 
 <a href="https://play.google.com/store/apps/details?id=xyz.attacktive.wallhavend">

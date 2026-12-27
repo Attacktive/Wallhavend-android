@@ -1,11 +1,15 @@
 package xyz.attacktive.wallhavend
 
+import java.io.File
 import java.io.IOException
+import kotlin.random.Random
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import com.jakewharton.retrofit2.converter.kotlinx.serialization.asConverterFactory
 import io.mockk.coEvery
 import io.mockk.coVerify
+import io.mockk.every
 import io.mockk.mockk
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -16,6 +20,7 @@ import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -35,9 +40,16 @@ import xyz.attacktive.wallhavend.domain.model.NoResultsException
 import xyz.attacktive.wallhavend.domain.model.QuotaExceededException
 import xyz.attacktive.wallhavend.domain.model.RateLimitedException
 import xyz.attacktive.wallhavend.domain.model.ScreenInfo
+import xyz.attacktive.wallhavend.domain.model.UndersizedWallpaperException
+import xyz.attacktive.wallhavend.domain.model.Wallpaper
+import xyz.attacktive.wallhavend.domain.model.WallpaperIdentity
 import xyz.attacktive.wallhavend.domain.model.WallpaperSource
 import xyz.attacktive.wallhavend.domain.model.query.Sorting
 import xyz.attacktive.wallhavend.domain.repository.PexafyProvider
+import xyz.attacktive.wallhavend.domain.repository.ServiceStateRepository
+import xyz.attacktive.wallhavend.domain.repository.WallpaperProvider
+import xyz.attacktive.wallhavend.domain.repository.WallpaperRepository
+import xyz.attacktive.wallhavend.domain.service.WallpaperFileManager
 
 class PexafyProviderTest {
 	private val pexafyApiService = mockk<PexafyApiService>()
@@ -134,6 +146,23 @@ class PexafyProviderTest {
 
 	private fun everySearch() = coEvery {
 		pexafyApiService.search(any(), any(), any(), any(), any(), any(), any())
+	}
+
+	private data class Search(val timeMs: Long, val keyword: String?, val color: String?, val cursor: String?)
+
+	private fun mockFreeTier(respond: suspend (Search) -> PexafySearchResponseDto): List<Search> {
+		val searches = mutableListOf<Search>()
+		everySearch() coAnswers {
+			val search = Search(currentTimeMs, arg(1), arg(3), arg(6))
+			searches.add(search)
+			if (searches.count { currentTimeMs - it.timeMs < 60_000L } > 5) {
+				throw httpError(429, "RATE_LIMITED", retryAfter = "60")
+			}
+
+			respond(search)
+		}
+
+		return searches
 	}
 
 	@Before
@@ -482,19 +511,184 @@ class PexafyProviderTest {
 	}
 
 	@Test
-	fun `large keyword and color fan-out is strictly bounded per search`() = runTest {
-		everySearch() returns makePage(makePhoto("p1"))
+	fun `cached photos remain available after five searches and the next window resumes at expiry`() = runTest {
+		val settings = settingsWithKey(searchQuery = "lake, forest, snow", filterColor = "111111, 222222")
+		val searches = mockFreeTier { search ->
+			when {
+				search.keyword != "snow" -> makePage()
+				search.color == "#111111" -> makePage(makePhoto("a"), makePhoto("b"))
+				else -> makePage(makePhoto("last"))
+			}
+		}
 
-		provider.next(
-			settingsWithKey(
-				searchQuery = "w1, w2, w3, w4, w5",
-				filterColor = "111111, 222222, 333333, 444444, 555555"
-			),
-			portraitScreen,
-			emptySet()
-		)
+		val first = provider.next(settings, portraitScreen, emptySet()).getOrThrow()
+		val second = provider.next(settings, portraitScreen, emptySet()).getOrThrow()
 
-		coVerify(atMost = 5) { pexafyApiService.search(any(), any(), any(), any(), any(), any(), any()) }
+		assertEquals(setOf("a", "b"), setOf(first.identity.id, second.identity.id))
+		assertEquals(5, searches.size)
+
+		currentTimeMs += 59_999L
+		val recycled = provider.next(settings, portraitScreen, setOf("b")).getOrThrow()
+
+		assertEquals("a", recycled.identity.id)
+		assertEquals(5, searches.size)
+
+		val throttled = provider.next(settings, portraitScreen, setOf("a", "b")).exceptionOrNull() as RateLimitedException
+
+		assertEquals(1L, throttled.retryAfterSeconds)
+		assertEquals(5, searches.size)
+
+		currentTimeMs++
+		assertEquals("last", provider.next(settings, portraitScreen, emptySet()).getOrThrow().identity.id)
+		assertEquals(6, searches.size)
+	}
+
+	@Test
+	fun `cold searches with changed filters release only the slots at least a minute old`() = runTest {
+		val searches = mockFreeTier { makePage() }
+		val first = settingsWithKey(searchQuery = "a, b, c")
+		val second = settingsWithKey(searchQuery = "d, e, f, g, h, i")
+
+		assertTrue(provider.next(first, portraitScreen, emptySet()).exceptionOrNull() is NoResultsException)
+
+		currentTimeMs += 10_000L
+		val limited = provider.next(second, portraitScreen, emptySet()).exceptionOrNull() as RateLimitedException
+
+		assertEquals(50L, limited.retryAfterSeconds)
+		assertEquals(listOf("a", "b", "c", "d", "e"), searches.map { it.keyword })
+
+		currentTimeMs += 50_000L
+		val partial = provider.next(second, portraitScreen, emptySet()).exceptionOrNull() as RateLimitedException
+
+		assertEquals(10L, partial.retryAfterSeconds)
+		assertEquals(listOf("f", "g", "h"), searches.drop(5).map { it.keyword })
+
+		currentTimeMs += 10_000L
+		assertTrue(provider.next(second, portraitScreen, emptySet()).exceptionOrNull() is NoResultsException)
+		assertEquals("i", searches.last().keyword)
+	}
+
+	@Test
+	fun `switching keys keeps the original rolling budget without throttling the replacement`() = runTest {
+		everySearch() returns makePage()
+		val settings = settingsWithKey(searchQuery = "a, b, c, d, e")
+
+		assertTrue(provider.next(settings, portraitScreen, emptySet()).exceptionOrNull() is NoResultsException)
+		assertTrue(provider.next(settingsWithKey(pexafyApiKey = "replacement"), portraitScreen, emptySet()).exceptionOrNull() is NoResultsException)
+		assertTrue(provider.next(settings, portraitScreen, emptySet()).exceptionOrNull() is RateLimitedException)
+		coVerify(exactly = 6) { pexafyApiService.search(any(), any(), any(), any(), any(), any(), any()) }
+	}
+
+	@Test
+	fun `rejected cursors share the budget and the deferred reset starts without a cursor`() = runTest {
+		val settings = settingsWithKey(searchQuery = "sea, sky")
+		val visited = mutableSetOf<String?>()
+		val searches = mockFreeTier { search ->
+			when {
+				visited.add(search.keyword) -> makePage(hasMore = true, nextCursor = "rejected")
+				search.cursor != null -> throw httpError(422, "INVALID_PARAMS")
+				else -> makePage(makePhoto(search.keyword!!))
+			}
+		}
+
+		val first = provider.next(settings, portraitScreen, emptySet()).getOrThrow()
+
+		assertEquals(5, searches.size)
+		assertEquals(2, searches.count { it.cursor == "rejected" })
+		assertNull(searches.last().cursor)
+
+		currentTimeMs += 60_000L
+		val second = provider.next(settings, portraitScreen, emptySet()).getOrThrow()
+
+		assertEquals(setOf("sea", "sky"), setOf(first.identity.id, second.identity.id))
+		assertEquals(6, searches.size)
+		assertNull(searches.last().cursor)
+	}
+
+	@Test
+	fun `a rejected cursor stays reset when a sibling search then hits a server cooldown`() = runTest {
+		val settings = settingsWithKey(searchQuery = "sea, sky")
+		val searches = mockFreeTier { search ->
+			when {
+				search.cursor == "sea" -> throw httpError(400, "INVALID_PARAMS")
+				search.cursor == "sky" -> {
+					delay(1L)
+					throw httpError(429, "RATE_LIMITED", retryAfter = "30")
+				}
+
+				search.keyword == "sea" && currentTimeMs > 1_000_000L -> makePage(makePhoto("recovered"))
+				else -> makePage(hasMore = true, nextCursor = search.keyword)
+			}
+		}
+
+		val failure = provider.next(settings, portraitScreen, emptySet()).exceptionOrNull() as RateLimitedException
+
+		assertEquals(30L, failure.retryAfterSeconds)
+		assertEquals(4, searches.size)
+
+		currentTimeMs += 30_000L
+		val recovered = provider.next(settings, portraitScreen, emptySet()).getOrThrow()
+
+		assertEquals("recovered", recovered.identity.id)
+		assertEquals(5, searches.size)
+		assertEquals("sea", searches.last().keyword)
+		assertNull(searches.last().cursor)
+	}
+
+	@Test
+	fun `undersized download cannot start a sixth search and Pexafy alone recovers next minute`() = runTest {
+		val settings = settingsWithKey(searchQuery = "a, b, c, d, small, large", avoidBlurryWallpapers = true)
+		val searches = mockFreeTier { search ->
+			when (search.keyword) {
+				"small" -> makePage(makePhoto("small", width = null, height = null))
+				"large" -> makePage(makePhoto("large"))
+				else -> makePage()
+			}
+		}
+
+		val fileManager = mockk<WallpaperFileManager>()
+		coEvery { fileManager.download(match { it.identity.id == "small" }, 1080, 2400) } returns Result.failure(UndersizedWallpaperException(800, 1200, 1080, 2400))
+		coEvery { fileManager.download(match { it.identity.id == "large" }, 1080, 2400) } returns Result.success(File("large.jpg"))
+
+		val repository = WallpaperRepository(setOf(provider), fileManager)
+		val failure = repository.next(settings, portraitScreen).exceptionOrNull() as RateLimitedException
+
+		assertEquals(60L, failure.retryAfterSeconds)
+		assertEquals(5, searches.size)
+		coVerify(exactly = 1) { fileManager.download(any(), any(), any()) }
+
+		currentTimeMs += 60_000L
+		assertEquals("large", repository.next(settings, portraitScreen).getOrThrow().wallpaper.identity.id)
+		assertEquals(6, searches.size)
+	}
+
+	@Test
+	fun `server cooldown allows rotation through either configured alternative without another Pexafy search`() = runTest {
+		val searches = mockFreeTier { throw httpError(429, "RATE_LIMITED", retryAfter = "90") }
+		val settings = settingsWithKey()
+
+		assertTrue(provider.next(settings, portraitScreen, emptySet()).exceptionOrNull() is RateLimitedException)
+
+		currentTimeMs += 60_000L
+		for (source in listOf(WallpaperSource.WALLHAVEN, WallpaperSource.OPENVERSE)) {
+			val wallpaper = Wallpaper(identity = WallpaperIdentity(source, "fallback"), directUrl = "https://cdn/fallback.jpg")
+			val fallback = mockk<WallpaperProvider>()
+			every { fallback.source } returns source
+			coEvery { fallback.next(any(), any(), any()) } returns Result.success(wallpaper)
+
+			val fileManager = mockk<WallpaperFileManager>()
+			coEvery { fileManager.download(wallpaper, any(), any()) } returns Result.success(File("fallback.jpg"))
+
+			val keepOrder = mockk<Random>()
+			every { keepOrder.nextInt(2) } returns 1
+
+			val repository = WallpaperRepository(setOf(provider, fallback), fileManager, ServiceStateRepository(), keepOrder)
+			val result = repository.next(settings.copy(enabledSources = setOf(WallpaperSource.PEXAFY, source)), portraitScreen).getOrThrow()
+
+			assertEquals(wallpaper, result.wallpaper)
+			assertEquals(30L, (result.warning as RateLimitedException).retryAfterSeconds)
+			assertEquals(1, searches.size)
+		}
 	}
 
 	@Test
