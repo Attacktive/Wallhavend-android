@@ -20,20 +20,17 @@ assert_eq() {
 	printf 'ok - %s\n' "${name}"
 }
 
-assert_status() {
-	local name="$1" expected="$2" wanted="$3" releases="$4" actual=0
-	is_published_version_code "${wanted}" <<< "${releases}" || actual=$?
-	assert_eq "${name}" "${expected}" "${actual}"
-}
+mixed_states='{"releases":[{"activeArtifacts":[{"versionCode":241}],"releaseLifecycleState":"RELEASE_LIFECYCLE_STATE_PUBLISHED"},{"activeArtifacts":[{"versionCode":241}],"releaseLifecycleState":"RELEASE_LIFECYCLE_STATE_NOT_SENT_FOR_REVIEW"}]}'
 
 assert_eq 'latest published ignores release in review' '110' "$(latest_published_version_code <<< "${published_and_pending}")"
 assert_eq 'no published release produces an empty selection' '' "$(latest_published_version_code <<< "${review_only}")"
 assert_eq 'empty release history produces an empty selection' '' "$(latest_published_version_code <<< "${empty_releases}")"
-assert_status 'published beta artifact is eligible' 0 110 "${published_and_pending}"
-assert_status 'in-review artifact is ineligible' 1 111 "${published_and_pending}"
-assert_status 'unknown artifact is ineligible' 1 112 "${published_and_pending}"
-assert_eq 'missing version has explanatory status' 'not present' "$(release_states_for_version_code 112 <<< "${published_and_pending}")"
-assert_eq 'in-review status is reported' 'RELEASE_LIFECYCLE_STATE_IN_REVIEW' "$(release_states_for_version_code 111 <<< "${published_and_pending}")"
+assert_eq 'published beta has no blocker' '' "$(unpublished_states_for_version_code 110 <<< "${published_and_pending}")"
+assert_eq 'superseded version need not appear in active beta releases' '' "$(unpublished_states_for_version_code 108 <<< "${published_and_pending}")"
+assert_eq 'in-review status blocks promotion' 'RELEASE_LIFECYCLE_STATE_IN_REVIEW' "$(unpublished_states_for_version_code 111 <<< "${published_and_pending}")"
+assert_eq 'published entry cannot mask an unpublished release' 'RELEASE_LIFECYCLE_STATE_NOT_SENT_FOR_REVIEW' "$(unpublished_states_for_version_code 241 <<< "${mixed_states}")"
+assert_eq 'missing lifecycle state blocks promotion' 'UNKNOWN' "$(unpublished_states_for_version_code 241 <<< '{"releases":[{"activeArtifacts":[{"versionCode":241}]}]}')"
+assert_eq 'empty lifecycle state blocks promotion' 'UNKNOWN' "$(unpublished_states_for_version_code 241 <<< '{"releases":[{"activeArtifacts":[{"versionCode":241}],"releaseLifecycleState":""}]}')"
 assert_eq 'pending review identified by version' '3.8.42 (version codes: 111)' "$(releases_in_review <<< "${published_and_pending}")"
 assert_eq 'empty history has no pending review' '' "$(releases_in_review <<< "${empty_releases}")"
 assert_eq 'human-readable release summary identifies both states' $'Google Play beta releases:\n  3.8.40 [109]: RELEASE_LIFECYCLE_STATE_PUBLISHED\n  3.8.41 [110]: RELEASE_LIFECYCLE_STATE_PUBLISHED\n  3.8.42 [111]: RELEASE_LIFECYCLE_STATE_IN_REVIEW' "$(summarize_play_releases beta <<< "${published_and_pending}" 2>&1)"

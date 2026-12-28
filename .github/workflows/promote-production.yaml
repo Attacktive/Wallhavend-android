@@ -36,7 +36,7 @@ jobs:
           fetch-depth: 0
           ref: 'refs/heads/main'
 
-      - name: 'Promote exact beta artifact'
+      - name: 'Promote existing Google Play bundle'
         env:
           GH_TOKEN: ${{ github.token }}
           GOOGLE_PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON }}

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Promote an already-published beta version to Google Play production without rebuilding it.
-# An explicit target must match a Wallhavend tag and a published beta artifact.
+# Promote an uploaded Google Play bundle to production without rebuilding it.
+# An explicit tag may refer to a bundle superseded on beta.
 # With no target, the latest published beta versionCode is mapped back to its Wallhavend tag.
 set -euo pipefail
 
@@ -183,9 +183,10 @@ if [ -z "${TARGET_VERSION}" ]; then
 		exit 1
 	fi
 else
-	if ! is_published_version_code "${target_version_code}" <<< "${beta_releases}"; then
-		state="$(release_states_for_version_code "${target_version_code}" <<< "${beta_releases}")"
-		echo "Version ${TARGET_VERSION} (${target_version_code}) is not a published beta release (state: ${state})" >&2
+	# Leave superseded codes absent from active beta releases to Play's production edit validation.
+	state="$(unpublished_states_for_version_code "${target_version_code}" <<< "${beta_releases}")"
+	if [ -n "${state}" ]; then
+		echo "Version ${TARGET_VERSION} (${target_version_code}) has an unpublished beta release (state: ${state})" >&2
 		exit 1
 	fi
 fi
@@ -256,7 +257,7 @@ summary_file="${GITHUB_STEP_SUMMARY:-/dev/stdout}"
 		echo "**Initial production → ${TARGET_VERSION}**"
 	fi
 	echo
-	echo "Promoted the exact beta artifact with versionCode ${target_version_code}."
+	echo "Promoted the existing Google Play bundle with versionCode ${target_version_code}."
 	if [ "${#full_notes}" -gt 500 ]; then
 		echo
 		echo 'Release notes were truncated to 500 characters for Google Play.'

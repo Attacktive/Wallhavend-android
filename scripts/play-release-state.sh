@@ -12,16 +12,10 @@ latest_published_version_code() {
 	jq -r '[.releases[]? | select(.releaseLifecycleState == "RELEASE_LIFECYCLE_STATE_PUBLISHED") | .activeArtifacts[]?.versionCode | tonumber] | max // empty'
 }
 
-is_published_version_code() {
+unpublished_states_for_version_code() {
 	local wanted="$1"
 
-	jq -e --arg wanted "${wanted}" 'any(.releases[]?; .releaseLifecycleState == "RELEASE_LIFECYCLE_STATE_PUBLISHED" and any(.activeArtifacts[]?; (.versionCode | tostring) == $wanted))' >/dev/null
-}
-
-release_states_for_version_code() {
-	local wanted="$1"
-
-	jq -r --arg wanted "${wanted}" '[.releases[]? | select(any(.activeArtifacts[]?; (.versionCode | tostring) == $wanted)) | .releaseLifecycleState // "UNKNOWN"] | unique | join(", ") | if . == "" then "not present" else . end'
+	jq -r --arg wanted "${wanted}" '[.releases[]? | select(.releaseLifecycleState != "RELEASE_LIFECYCLE_STATE_PUBLISHED") | select(any(.activeArtifacts[]?; (.versionCode | tostring) == $wanted)) | (.releaseLifecycleState | select(. != "")) // "UNKNOWN"] | unique | join(", ")'
 }
 
 releases_in_review() {
