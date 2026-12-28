@@ -46,7 +46,7 @@ jobs:
 
       - name: 'Fetch crashes and ANRs'
         id: 'vitals'
-        uses: 'Attacktive/google-play-vitals-action@689bd4747aad99f4eaaa1967a99dfad0986cb5ba' # v0.1.0
+        uses: 'Attacktive/google-play-vitals-action@db9ab8713deb95cfe11ee58f884dba6761c4bae7' # v0.1.1
         with:
           package-name: 'xyz.attacktive.wallhavend'
           google-access-token: ${{ steps.auth.outputs.access_token }}
