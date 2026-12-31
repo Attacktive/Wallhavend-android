@@ -88,7 +88,7 @@ class WallpaperRotationExecutor @Inject constructor(
 		}
 	}
 
-	internal suspend fun applySpecificPath(path: String, requireWallpaperId: Boolean = true) = wallpaperMutationCoordinator.serialize {
+	internal suspend fun applySpecificPath(path: String, isBlockReplacement: Boolean = false) = wallpaperMutationCoordinator.serialize {
 		val file = File(path)
 		if (!file.exists()) {
 			return@serialize WallpaperApplyResult.FILE_UNAVAILABLE
@@ -96,23 +96,11 @@ class WallpaperRotationExecutor @Inject constructor(
 
 		val settings = settingsRepository.settings.first()
 		val wallpaperId = wallpaperApplier.apply(file, settings.wallpaperTarget).getOrNull()
-		if (wallpaperId == null || (requireWallpaperId && wallpaperId == 0)) {
+		if (wallpaperId == null) {
 			return@serialize WallpaperApplyResult.FAILED
 		}
 
-		val state = stateRepository.state.value
-		val newPreviousPath = if (state.currentWallpaperPath != path) {
-			state.currentWallpaperPath
-		} else {
-			state.previousWallpaperPath
-		}
-
-		stateRepository.update {
-			it.copy(currentWallpaperPath = path, previousWallpaperPath = newPreviousPath)
-		}
-
-		val lastUpdatedMs = state.lastUpdatedMs ?: System.currentTimeMillis()
-		settingsRepository.saveServiceState(lastUpdatedMs, path, newPreviousPath)
+		recordLocalApply(path, wallpaperId, isBlockReplacement)
 
 		if (wallpaperId == 0) {
 			WallpaperApplyResult.FAILED
@@ -263,18 +251,38 @@ class WallpaperRotationExecutor @Inject constructor(
 		}
 
 		wallpaperApplier.apply(file, settings.wallpaperTarget)
-			.onSuccess {
-				val state = stateRepository.state.value
-				stateRepository.update {
-					it.copy(
-						currentWallpaperPath = next,
-						previousWallpaperPath = state.currentWallpaperPath
-					)
-				}
+			.onSuccess { wallpaperId -> recordLocalApply(next, wallpaperId) }
+	}
 
-				val lastUpdatedMs = state.lastUpdatedMs ?: System.currentTimeMillis()
-				settingsRepository.saveServiceState(lastUpdatedMs, next, state.currentWallpaperPath)
-			}
+	private suspend fun recordLocalApply(path: String, wallpaperId: Int, isBlockReplacement: Boolean = false) {
+		val state = stateRepository.state.value
+		val alreadyCurrent = path == state.currentWallpaperPath
+		if (!isBlockReplacement && (wallpaperId == 0 || alreadyCurrent)) {
+			return
+		}
+
+		// Blocking can preselect the replacement during eviction, before Android applies it.
+		val previousPath = if (alreadyCurrent) {
+			state.previousWallpaperPath
+		} else {
+			state.currentWallpaperPath
+		}
+
+		val changedAt = if (wallpaperId == 0) {
+			state.lastUpdatedMs
+		} else {
+			System.currentTimeMillis()
+		}
+
+		stateRepository.update {
+			it.copy(
+				lastUpdatedMs = changedAt,
+				currentWallpaperPath = path,
+				previousWallpaperPath = previousPath
+			)
+		}
+
+		settingsRepository.saveServiceState(changedAt, path, previousPath)
 	}
 
 	private fun screenInfo(): ScreenInfo {

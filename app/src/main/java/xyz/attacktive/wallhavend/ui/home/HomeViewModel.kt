@@ -187,11 +187,7 @@ class HomeViewModel @Inject constructor(
 			)
 		}
 
-		settingsRepository.saveServiceState(
-			state.lastUpdatedMs ?: System.currentTimeMillis(),
-			newCurrent,
-			newPreviousPath
-		)
+		settingsRepository.saveServiceState(state.lastUpdatedMs, newCurrent, newPreviousPath)
 	}
 
 	fun saveToPictures(path: String) {

@@ -309,9 +309,11 @@ class SettingsRepository @Inject constructor(
 			)
 		}
 
-	suspend fun saveServiceState(lastUpdatedMs: Long, currentPath: String?, previousPath: String?) {
+	suspend fun saveServiceState(lastUpdatedMs: Long?, currentPath: String?, previousPath: String?) {
 		dataStore.edit { preferences ->
-			preferences[Keys.LAST_UPDATED_MS] = lastUpdatedMs
+			if (lastUpdatedMs != null) {
+				preferences[Keys.LAST_UPDATED_MS] = lastUpdatedMs
+			}
 
 			if (currentPath != null) {
 				preferences[Keys.CURRENT_WALLPAPER_PATH] = currentPath

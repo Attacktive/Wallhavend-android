@@ -15,6 +15,7 @@ import io.mockk.every
 import io.mockk.mockk
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -68,7 +69,7 @@ class WallpaperServiceMutationTest {
 		val settingsRepository = settingsRepository(AppSettings(rotationMode = RotationMode.FRESH_ANY))
 		val stateRepository = ServiceStateRepository()
 		val applier = mockk<WallpaperApplier>()
-		every { applier.apply(any(), WallpaperTarget.HOME) } returns Result.success(0)
+		every { applier.apply(any(), WallpaperTarget.HOME) } returns Result.success(1)
 		val executor = executor(
 			fileManager = fileManager,
 			settingsRepository = settingsRepository,
@@ -120,16 +121,17 @@ class WallpaperServiceMutationTest {
 		every { applier.apply(file, WallpaperTarget.HOME) } returns Result.success(0)
 		val executor = executor(fileManager = mockk(), stateRepository = state, wallpaperApplier = applier)
 
-		executor.applySpecificPath(file.absolutePath, requireWallpaperId = false)
+		executor.applySpecificPath(file.absolutePath, isBlockReplacement = true)
 
 		assertEquals(file.absolutePath, state.state.value.currentWallpaperPath)
+		assertNull(state.state.value.lastUpdatedMs)
 	}
 
 	@Test
 	fun `a missing file and a platform error are reported without changing the wallpaper`() = runTest {
 		val file = File(temporaryFolder.root, "missing.jpg")
 		val state = ServiceStateRepository()
-		state.update { it.copy(currentWallpaperPath = "previous.jpg") }
+		state.update { it.copy(lastUpdatedMs = 123L, currentWallpaperPath = "previous.jpg") }
 		val applier = mockk<WallpaperApplier>()
 		val executor = executor(fileManager = mockk(), stateRepository = state, wallpaperApplier = applier)
 
@@ -140,6 +142,7 @@ class WallpaperServiceMutationTest {
 
 		assertEquals(WallpaperApplyResult.FAILED, executor.applySpecificPath(file.absolutePath))
 		assertEquals("previous.jpg", state.state.value.currentWallpaperPath)
+		assertEquals(123L, state.state.value.lastUpdatedMs)
 	}
 
 	@Test
@@ -224,7 +227,7 @@ class WallpaperServiceMutationTest {
 
 		every { applier.apply(downloaded, WallpaperTarget.HOME) } answers {
 			downloadedApplied.countDown()
-			Result.success(0)
+			Result.success(1)
 		}
 
 		val wallpaperRepository = mockk<WallpaperRepository>()

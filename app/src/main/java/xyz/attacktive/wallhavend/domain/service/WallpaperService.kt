@@ -61,7 +61,7 @@ class WallpaperService: Service() {
 			WallpaperServiceCommand.ROLL_NOW -> launchOneShot(startId) { executor.performUpdate() }
 			WallpaperServiceCommand.APPLY_PATH -> launchOneShot(startId) {
 				val result = try {
-					intent?.getStringExtra(EXTRA_PATH)?.let { executor.applySpecificPath(it, requireWallpaperId = receiver != null) } ?: WallpaperApplyResult.FILE_UNAVAILABLE
+					intent?.getStringExtra(EXTRA_PATH)?.let { executor.applySpecificPath(it, isBlockReplacement = receiver == null) } ?: WallpaperApplyResult.FILE_UNAVAILABLE
 				} catch (_: IOException) {
 					WallpaperApplyResult.FAILED
 				}

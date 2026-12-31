@@ -65,8 +65,10 @@ class PexafySetupFallbackTest(private val apiKey: String) {
 
 		fixture.executor.performUpdate(forceDownload = false)
 
+		val saved = fixture.settingsRepository.loadServiceState()
 		assertEquals(first.absolutePath, fixture.stateRepository.state.value.currentWallpaperPath)
-		assertEquals(first.absolutePath, fixture.settingsRepository.loadServiceState().second)
+		assertEquals(first.absolutePath, saved.second)
+		assertEquals(checkNotNull(fixture.stateRepository.state.value.lastUpdatedMs), saved.first)
 		assertEquals(AppError.MissingApiKey(WallpaperSource.PEXAFY), fixture.stateRepository.state.value.error)
 
 		fixture.executor.performUpdate(forceDownload = true)
@@ -125,7 +127,7 @@ class PexafySetupFallbackTest(private val apiKey: String) {
 
 		val wallpaperRepository = WallpaperRepository(setOf(PexafyProvider(api), unselectedProvider), fileManager, stateRepository)
 		val applier = mockk<WallpaperApplier>()
-		every { applier.apply(any(), WallpaperTarget.HOME) } returns Result.success(0)
+		every { applier.apply(any(), WallpaperTarget.HOME) } returns Result.success(1)
 
 		val executor = WallpaperRotationExecutor(
 			context = mockk(relaxed = true),
